@@ -48,6 +48,61 @@ function openPushTarget(target: PushTarget) {
 // session check doesn't flash the wordmark for a frame and vanish.
 const SPLASH_MIN_MS = 700;
 
+// Upper bound on the whole startup check. Both of its steps can stall with no
+// deadline of their own — the stored session comes from SecureStore (a locked
+// keychain can block the read) and the profile lookup is a network round trip
+// with no fetch timeout — and the app renders nothing until they settle. Rather
+// than make every dependency reliable, cap the wait and make the failure
+// visible and retriable (issue #84).
+const STARTUP_TIMEOUT_MS = 6000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Startup check timed out')), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
+// Does this auth user have a profile row yet? No row = they stopped after OTP
+// and never finished SetupProfile. Throws if the lookup itself fails, so a
+// failure can't masquerade as "no profile".
+async function hasProfile(userId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('users')
+    .select('id')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  return !!data;
+}
+
+type Startup = {
+  session: Session | null;
+  profileComplete: boolean;
+  // True when there IS a session but we couldn't confirm its profile. Kept
+  // separate from `profileComplete: false` so a failed lookup doesn't quietly
+  // route a signed-in user back to the Welcome screen.
+  profileFailed: boolean;
+};
+
+async function resolveStartup(): Promise<Startup> {
+  const { data: { session }, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  if (!session) return { session: null, profileComplete: false, profileFailed: false };
+
+  // The profile lookup gets its own catch: it's one row, not the session, so it
+  // must never reject the startup check on its own.
+  try {
+    return { session, profileComplete: await hasProfile(session.user.id), profileFailed: false };
+  } catch (err) {
+    console.warn('[startup] profile lookup failed', err);
+    return { session, profileComplete: false, profileFailed: true };
+  }
+}
+
 // Deep links: zoi://user/<id> (exp://… in dev) and the Universal Link
 // https://zoisocial.com/user/<id> both open that user's profile inside the Feed tab.
 // Only resolves when authenticated (the App stack is mounted).
@@ -72,44 +127,66 @@ export function RootNavigator() {
   const [session, setSession] = useState<Session | null>(null);
   const [profileComplete, setProfileComplete] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [splashDone, setSplashDone] = useState(false);
-
-  async function checkProfile(userId: string) {
-    const { data } = await supabase
-      .from('users')
-      .select('id')
-      .eq('id', userId)
-      .maybeSingle();
-    setProfileComplete(!!data);
-  }
 
   useEffect(() => {
     const splashTimer = setTimeout(() => setSplashDone(true), SPLASH_MIN_MS);
+    let cancelled = false;
 
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      setSession(session);
-      if (session) {
-        await checkProfile(session.user.id);
-      }
-      setLoading(false);
-    });
+    // Every outcome has to settle the gate: `loading` is cleared in a finally so
+    // a rejection, a timeout or a thrown handler all still get the user to a
+    // screen, and a failure shows the retry instead of waiting forever.
+    withTimeout(resolveStartup(), STARTUP_TIMEOUT_MS)
+      .then((startup) => {
+        if (cancelled) return;
+        setSession(startup.session);
+        setProfileComplete(startup.profileComplete);
+        if (startup.profileFailed) setFailed(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn('[startup] session check failed', err);
+        setFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
-      if (session) {
-        await checkProfile(session.user.id);
-      } else {
+      if (!session) {
         setProfileComplete(false);
         // Drop all cached data so the next account never sees the previous one's.
         queryClient.clear();
+        return;
       }
+      // Not awaited, and failures keep the last known answer: this fires on token
+      // refreshes too, and a flaky lookup shouldn't bounce a signed-in user out.
+      // A success clears `failed` — if the startup check gave up but the auth
+      // listener then delivers, the gate opens without the user tapping retry.
+      hasProfile(session.user.id)
+        .then((ok) => {
+          setProfileComplete(ok);
+          setFailed(false);
+        })
+        .catch((err) => console.warn('[auth] profile lookup failed', err));
     });
 
     return () => {
+      cancelled = true;
       clearTimeout(splashTimer);
       subscription.unsubscribe();
     };
-  }, []);
+    // `attempt` is the retry trigger — bumping it re-runs the whole check.
+  }, [attempt]);
+
+  function retryStartup() {
+    setFailed(false);
+    setLoading(true);
+    setAttempt((n) => n + 1);
+  }
 
   // Register this device once the user is fully signed in — a token is useless
   // before there's an account to attach it to. Declining the permission is a
@@ -121,6 +198,7 @@ export function RootNavigator() {
     return onPushTapped(openPushTarget);
   }, [signedIn]);
 
+  if (failed) return <SplashScreen onRetry={retryStartup} />;
   if (loading || !splashDone) return <SplashScreen />;
 
   return (
