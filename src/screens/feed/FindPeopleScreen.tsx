@@ -192,12 +192,12 @@ export function FindPeopleScreen({ navigation }: Props) {
                 <AppText variant="body" color={COLORS.textSecondary}>Invite friends to Zoi</AppText>
               </TouchableOpacity>
             </View>
-          ) : null
+          ) : undefined
         }
         ListEmptyComponent={
           query.trim().length > 0 && !loading ? (
             <AppText variant="body" color={COLORS.textMuted} style={styles.emptyText}>No one found for “{query.trim()}”.</AppText>
-          ) : null
+          ) : undefined
         }
         renderItem={({ item }) => (
           <UserRow
