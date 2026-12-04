@@ -35,3 +35,12 @@ export function readFailureMessage(err: unknown): string {
     ? 'The server refused the request. Try again, or sign out and back in.'
     : 'Check your connection and try again.';
 }
+
+// HTTP status behind a failed Edge Function call. supabase-js wraps the response
+// in a FunctionsHttpError, so the status can be on the error or on its context —
+// 429 (a server-side rate limit) reads completely differently to the user from a
+// network failure, and both arrive here as a thrown object.
+export function httpStatusOf(err: unknown): number | undefined {
+  const e = err as { status?: number; context?: { status?: number } } | null;
+  return e?.status ?? e?.context?.status;
+}

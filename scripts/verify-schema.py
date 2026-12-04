@@ -103,13 +103,33 @@ LOCKED_RPCS = [
     # User search. It is SECURITY DEFINER (it reads users past the column grants),
     # so anon reaching it would hand the bundled key a directory of every profile.
     ('search_users', b'{"q":"a"}'),
+    # The shared limiter the three above sit on. It takes its caps as arguments,
+    # so a reachable one would let a caller grant themselves any limit they like.
+    ('rate_limit_hit',
+     b'{"p_user":"00000000-0000-0000-0000-000000000000","p_bucket":"x",'
+     b'"p_window_seconds":60,"p_max_calls":1}'),
+    ('contacts_rate_limit', b'{"p_user":"00000000-0000-0000-0000-000000000000","p_hashes":1}'),
+    # Contact matching (#92 item 8). match_contact_hashes answers "is this number
+    # registered?"; the other three turn a guessed phone number into the stored
+    # hash, or hand back the pepper itself.
+    ('match_contact_hashes', b'{"p_user":"00000000-0000-0000-0000-000000000000","p_hashes":[]}'),
+    ('phone_hash_for_phone', b'{"p_phone":"+15555550100"}'),
+    ('phone_hash_peppered', b'{"p_sha256_hex":"00","p_pepper":"x"}'),
+    ('contacts_pepper', b'{}'),
+    # Maintenance (#92 item 9): a reachable prune is a delete-everyone's-
+    # notifications button.
+    ('prune_old_notifications', b'{"p_days":90}'),
+    ('nightly_maintenance', b'{}'),
+    ('push_allowed',
+     b'{"p_actor":"00000000-0000-0000-0000-000000000000",'
+     b'"p_recipient":"00000000-0000-0000-0000-000000000000"}'),
 ]
 
 # Tables with NO client path at all: RLS on with no policies AND the default
 # anon/authenticated grants revoked, so anon must get a privilege error rather
 # than an empty list. (Owner-scoped tables like device_tokens are not here —
 # RLS filters those to [] with a 200, which this check can't distinguish.)
-LOCKED_TABLES = ['places_usage', 'places_cache']
+LOCKED_TABLES = ['api_usage', 'places_cache']
 
 # Tables the app only ever reads with a session, and the projection to ask for.
 # The projection is the whole point: `select=*` on users 42501s on `phone` alone,
@@ -133,6 +153,10 @@ LOCKED_BUCKETS = ['avatars', 'experience-photos']
 #                       select on new public tables, which is all item 2 was.
 #   blanket_policies  — `using (true)` with no `to` clause includes anon (items 1, 5, 6).
 #   *_reads_phone     — RLS cannot hide a column; only column grants can (item 1).
+#                       phone_hash is checked the same way: it is HMAC(pepper, ...) of a
+#                       ~10^10 keyspace, so it is a phone number to anyone who can read
+#                       it AND has the pepper, and it is never needed client-side
+#                       (item 8).
 GRANTS_AND_POLICIES = """
 select
   coalesce((select string_agg(c.relname, ', ' order by c.relname)
@@ -145,8 +169,10 @@ select
      where schemaname in ('public', 'storage')
        and (qual = 'true' or with_check = 'true')
        and roles::text[] && array['public']::text[]), '')                 as blanket_policies,
-  has_column_privilege('anon', 'public.users', 'phone', 'select')         as anon_reads_phone,
-  has_column_privilege('authenticated', 'public.users', 'phone', 'select') as auth_reads_phone
+  has_column_privilege('anon', 'public.users', 'phone', 'select')              as anon_reads_phone,
+  has_column_privilege('authenticated', 'public.users', 'phone', 'select')     as auth_reads_phone,
+  has_column_privilege('anon', 'public.users', 'phone_hash', 'select')         as anon_reads_phone_hash,
+  has_column_privilege('authenticated', 'public.users', 'phone_hash', 'select') as auth_reads_phone_hash
 """
 
 # Service-role row counts, so an empty anon read can be told apart from an empty
@@ -301,12 +327,14 @@ def main():
         failures.append('blanket policy: ' + cat['blanket_policies'])
     else:
         print('  ok      no policy grants everything to an unnamed role')
-    for role, col in (('anon', 'anon_reads_phone'), ('authenticated', 'auth_reads_phone')):
-        if cat[col]:
-            print(f'  FAIL    {role} can select users.phone')
-            failures.append(f'{role} reads phone')
+    for role, column in [(r, c) for c in ('phone', 'phone_hash')
+                         for r in ('anon', 'authenticated')]:
+        key_name = f'{"anon" if role == "anon" else "auth"}_reads_{column}'
+        if cat[key_name]:
+            print(f'  FAIL    {role} can select users.{column}')
+            failures.append(f'{role} reads {column}')
         else:
-            print(f'  ok      {role} cannot select users.phone')
+            print(f'  ok      {role} cannot select users.{column}')
 
     url, key = anon_key(ref)
     svc = service_key(ref)

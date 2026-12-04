@@ -12,7 +12,7 @@ import { getMyProfile } from '@/lib/me';
 import { shareProfile } from '@/lib/share';
 import { queryClient } from '@/lib/queryClient';
 import { qk } from '@/lib/queryKeys';
-import { describeError, readFailureMessage } from '@/lib/errors';
+import { describeError, httpStatusOf, readFailureMessage } from '@/lib/errors';
 import { AppText } from '@/components/ui/AppText';
 import { UserRow } from '@/components/UserRow';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
@@ -71,8 +71,20 @@ export function FindPeopleScreen({ navigation }: Props) {
       } else {
         setContacts(matches);
       }
-    } catch {
-      Alert.alert('Could not check contacts', 'Try again in a moment.');
+    } catch (err) {
+      // 429 is the matcher's own per-user hash budget (#92 item 8), not an
+      // outage: a big address book scanned repeatedly can reach it, and it
+      // clears on its own. Saying "try again in a moment" for a cap measured in
+      // hours would just make them tap it again.
+      console.warn(`[FindPeople] contact match failed: ${describeError(err)}`);
+      if (httpStatusOf(err) === 429) {
+        Alert.alert(
+          'Checked too many contacts',
+          'You have hit the limit on contact lookups for now. Try again later.',
+        );
+      } else {
+        Alert.alert('Could not check contacts', 'Try again in a moment.');
+      }
     } finally {
       setContactsLoading(false);
     }

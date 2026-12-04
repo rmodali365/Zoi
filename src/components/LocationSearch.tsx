@@ -6,15 +6,8 @@ import { Location } from '@/types';
 import { autocompletePlaces, getPlaceDetails, PlaceSuggestion } from '@/lib/places';
 import { AppText } from '@/components/ui/AppText';
 import { useBanner } from '@/contexts/BannerContext';
+import { httpStatusOf } from '@/lib/errors';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
-
-// Dig the HTTP status out of whatever the places call threw. A non-2xx from the
-// Edge Function arrives as a Supabase FunctionsHttpError carrying the Response on
-// `context`; plain fetch/network failures have neither.
-function statusOf(err: unknown): number | undefined {
-  const e = err as { status?: number; context?: { status?: number } } | null;
-  return e?.status ?? e?.context?.status;
-}
 
 // Places session token groups autocomplete keystrokes + the final details call for billing.
 function newSessionToken(): string {
@@ -42,7 +35,7 @@ export function LocationSearch({ value, onChange }: Props) {
   // or network problem look like "no results" — or, in the add-stop sheet, like a
   // missing button, since the form only appears once a place is selected.
   function reportFailure(stage: 'search' | 'select', err: unknown) {
-    const status = statusOf(err);
+    const status = httpStatusOf(err);
     console.warn(
       `[LocationSearch] place ${stage} failed${status ? ` (HTTP ${status})` : ''}`,
       status === 403 ? '— Google rejected the key; check the GOOGLE_PLACES_API_KEY function secret' : '',

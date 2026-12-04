@@ -1,6 +1,6 @@
 # Zoi Privacy Policy
 
-**Last updated: August 10, 2026**
+**Last updated: December 4, 2026**
 
 Zoi ("Zoi," "we," "us," or "our") is a social experience-ranking app — you rank the
 things you do and share your taste with friends. This Privacy Policy explains what
@@ -19,9 +19,12 @@ shown on your public profile.
 
 **Contacts (optional).** If you choose to find friends already on Zoi, the app accesses
 your device contacts to check which of them use Zoi. **We do not upload your contacts'
-phone numbers.** Each number is converted into an irreversible cryptographic hash
-(SHA-256) **on your device**, and only those hashes are sent to our server to look for
-matches. We do not store your contacts.
+phone numbers.** Each number is converted into a cryptographic hash (SHA-256) **on your
+device**, and only those hashes are sent to our server to look for matches. We do not
+store your contacts, and we do not store the hashes we receive. A hash is not reversible
+by calculation, but because phone numbers are short and predictable it is not the same as
+anonymous — so we also limit how many lookups any one account can make, to stop the
+feature being used to test numbers in bulk.
 
 **Location (optional).** With your permission, Zoi uses your device location to help you
 find and tag places for your experiences and to display maps.
