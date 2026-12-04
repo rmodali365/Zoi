@@ -3,7 +3,7 @@ import {
   Alert, Animated, Dimensions, Easing, Modal, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { User } from '@/types';
 import { signOut } from '@/lib/auth';
@@ -58,6 +58,14 @@ type Props = {
 // shape as the app's other overlays: a <Modal transparent> over <SheetBackdrop>,
 // with an animated translateX panel.
 export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Props) {
+  // The panel is full-height under a translucent status bar, so its own content has to
+  // clear the notch/dynamic island and the home indicator. Read the insets through the
+  // hook rather than wrapping the body in <SafeAreaView>: the native view resolves its
+  // insets against its own window, and inside a <Modal> — a separate native hierarchy —
+  // that comes back as zero, which is what put the account header under the island.
+  // The hook reads the provider's measured insets via React context, which does reach in.
+  const insets = useSafeAreaInsets();
+
   // Distance the panel is pushed off the right edge: PANEL_WIDTH = fully hidden.
   const slide = useRef(new Animated.Value(PANEL_WIDTH)).current;
 
@@ -142,7 +150,7 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
         <SheetBackdrop anchor="right" onPressScrim={() => close()} tintOpacity={tintOpacity}>
           <GestureDetector gesture={pan}>
             <Animated.View style={[styles.panel, { transform: [{ translateX: slide }] }]}>
-              <SafeAreaView style={styles.panelBody} edges={['top', 'bottom']}>
+              <View style={[styles.panelBody, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
                 {/* Whose account this is — so "Sign out" below is unambiguous. */}
                 <View style={styles.account}>
                   <Avatar uri={profile?.avatar_url} size={40} />
@@ -177,7 +185,7 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
                 <View style={styles.signOutGroup}>
                   <DrawerRow icon="log-out-outline" label="Sign out" onPress={handleSignOut} destructive />
                 </View>
-              </SafeAreaView>
+              </View>
             </Animated.View>
           </GestureDetector>
         </SheetBackdrop>
