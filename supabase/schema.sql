@@ -24,6 +24,15 @@ create policy "Users can update their own profile"
 create policy "Users can insert their own profile"
   on public.users for insert with check (auth.uid() = id);
 
+-- phone is not client-readable. RLS is row-level and cannot hide a column, and a
+-- column-level `revoke select (phone)` is a no-op while a table-level grant exists —
+-- so the table grant is dropped and the public columns re-granted (see migration
+-- 20261203000000_lock_down_public_reads). service_role keeps the table grant, which
+-- is how `match-contacts` still hashes phones. Inserts/updates are unaffected.
+revoke select on public.users from anon, authenticated;
+grant  select (id, name, handle, avatar_url, created_at)
+  on public.users to anon, authenticated;
+
 
 -- Follows (one-way, Twitter-style)
 create table public.follows (
@@ -35,8 +44,9 @@ create table public.follows (
 
 alter table public.follows enable row level security;
 
-create policy "Anyone can read follows"
-  on public.follows for select using (true);
+create policy "Authenticated users can read follows"
+  on public.follows for select to authenticated
+  using (auth.uid() is not null);
 
 create policy "Users can manage their own follows"
   on public.follows for all using (auth.uid() = follower_id);

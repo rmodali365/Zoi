@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { User, RankedExperience, Trip } from '@/types';
 import { getJoinedTripIds } from '@/lib/tripMembers';
 import { getMyRankedList } from '@/lib/rankings';
+import { USER_COLUMNS } from '@/lib/users';
 
 // Current-user data fetchers, shared by My List + Profile so they hit the same
 // React Query cache entries (qk.myExperiences / qk.myTrips / qk.myProfile).
@@ -38,6 +39,6 @@ export async function getMyTrips(): Promise<Trip[]> {
 export async function getMyProfile(): Promise<User | null> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
-  const { data } = await supabase.from('users').select('*').eq('id', user.id).maybeSingle();
+  const { data } = await supabase.from('users').select(USER_COLUMNS).eq('id', user.id).maybeSingle();
   return (data as User) ?? null;
 }

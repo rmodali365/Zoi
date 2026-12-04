@@ -4,6 +4,12 @@ import { getMyUserId } from '@/lib/auth';
 import { getRankedList } from '@/lib/rankings';
 import { User, RankedExperience, Trip } from '@/types';
 
+// The profile columns a client may read. `select('*')` is not an option any more:
+// users.phone is revoked from anon/authenticated at the column level (migration
+// 20261203000000_lock_down_public_reads), and `*` expands to every column, so a
+// star-select on users is a permission error. Nothing in the app reads phone.
+export const USER_COLUMNS = 'id, name, handle, avatar_url, created_at';
+
 // Normalize a handle to the stored form: lowercase, only [a-z0-9_].
 export function cleanHandle(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9_]/g, '');
@@ -63,7 +69,7 @@ export type UserProfileData = {
 // lists at each of their own positions, which is the point of the split.
 export async function getUserProfile(userId: string): Promise<UserProfileData> {
   const [{ data: prof }, experiences, { data: tr }] = await Promise.all([
-    supabase.from('users').select('*').eq('id', userId).maybeSingle(),
+    supabase.from('users').select(USER_COLUMNS).eq('id', userId).maybeSingle(),
     getRankedList(userId, await getMyUserId()),
     supabase.from('trips').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
   ]);
