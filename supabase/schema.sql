@@ -1242,8 +1242,84 @@ begin
     'notifications_deleted', v_notifications,
     'api_usage_deleted',     v_usage,
     'places_cache_deleted',  v_cache
+-- ---------------------------------------------------------------------------
+-- Account deletion hand-off (20261204010000_account_deletion)
+-- ---------------------------------------------------------------------------
+-- Runs BEFORE an account is deleted, because every FK into public.users is
+-- ON DELETE CASCADE — including two that are not ownership: experiences.created_by
+-- ("who first logged it, NOT an owner") and trips.user_id (a trip can have joined
+-- members). Without this, deleting a user would delete shared posts out from under
+-- everyone who ranked them, destroying THEIR rankings.
+--
+-- Reassigns rather than nulling, so created_by stays non-null and no client code has
+-- to render a "deleted user". service_role only — the sole caller is the
+-- delete-account Edge Function.
+create or replace function public.transfer_account_content(p_user uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_trips_transferred int := 0;
+  v_posts_reassigned  int := 0;
+  t                   record;
+  v_heir              uuid;
+begin
+  if p_user is null then
+    raise exception 'transfer_account_content: p_user is required';
+  end if;
+
+  -- Collaborative trips move to the longest-standing joined member; that member's
+  -- trip_members row is dropped, since the owner never has one.
+  for t in
+    select id from trips where user_id = p_user
+  loop
+    select m.user_id into v_heir
+      from trip_members m
+     where m.trip_id = t.id and m.status = 'joined' and m.user_id <> p_user
+     order by m.created_at, m.user_id
+     limit 1;
+
+    if v_heir is not null then
+      update trips set user_id = v_heir where id = t.id;
+      delete from trip_members where trip_id = t.id and user_id = v_heir;
+      v_trips_transferred := v_trips_transferred + 1;
+    end if;
+  end loop;
+
+  -- Authorship of posts that outlive them: the earliest other ranker, else the owner
+  -- of a surviving trip (which covers planned stops, that have no rankings at all).
+  update experiences e
+     set created_by = heir.user_id
+    from (
+      select
+        e2.id,
+        coalesce(
+          (select r.user_id
+             from experience_rankings r
+            where r.experience_id = e2.id and r.user_id <> p_user
+            order by r.created_at, r.user_id
+            limit 1),
+          (select t2.user_id
+             from trips t2
+            where t2.id = e2.trip_id and t2.user_id <> p_user)
+        ) as user_id
+      from experiences e2
+      where e2.created_by = p_user
+    ) as heir
+   where e.id = heir.id
+     and heir.user_id is not null;
+
+  get diagnostics v_posts_reassigned = row_count;
+
+  return jsonb_build_object(
+    'trips_transferred', v_trips_transferred,
+    'posts_reassigned',  v_posts_reassigned
   );
 end;
 $$;
 
 revoke execute on function public.nightly_maintenance() from public, anon, authenticated;
+revoke execute on function public.transfer_account_content(uuid) from public, anon, authenticated;
+grant  execute on function public.transfer_account_content(uuid) to service_role;

@@ -27,6 +27,32 @@ export async function verifyOtp(phone: string, token: string): Promise<{ hasProf
   return { hasProfile: !!profile };
 }
 
+// Permanently delete the signed-in account (App Store Guideline 5.1.1(v)).
+//
+// The work happens in the `delete-account` Edge Function, which needs the service
+// role: removing an auth user and a user's Storage files are both privileged, and
+// content other people share with them has to be handed over first (collaborative
+// trips, authorship of posts others ranked — see
+// 20261204010000_account_deletion.sql). Nothing is passed in: the function deletes
+// whoever the JWT says the caller is, so there is no id to tamper with.
+//
+// Ends with signOut() so the app drops to the Auth stack and the local session and
+// cached data go with it. The server row is already gone by then, which is why the
+// push token is unregistered first — same ordering reason as signOut() below.
+export async function deleteAccount(): Promise<void> {
+  await unregisterPush();
+
+  const { data, error } = await supabase.functions.invoke('delete-account', {
+    body: {},
+  });
+  // Don't sign out on failure: the account still exists, and leaving the user signed
+  // in is what lets them retry or get in touch.
+  if (error) throw error;
+  if (!data?.deleted) throw new Error(data?.error ?? 'Account deletion failed');
+
+  await supabase.auth.signOut();
+}
+
 export async function signOut(): Promise<void> {
   // Drop this device's push token FIRST — deleting it is owner-only under RLS,
   // so after signOut() there's no auth.uid() left to authorise it and the row

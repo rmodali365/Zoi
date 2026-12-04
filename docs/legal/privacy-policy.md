@@ -72,7 +72,9 @@ rights, safety, and security of our users and our service.
 ## Data retention
 
 We keep your information for as long as your account is active. When you delete your
-account, we delete your profile, experiences, trips, photos, and saved items. Hashed
+account, we delete your profile, your rankings, your photos and your saved items, along
+with any experience or trip that was only yours. Shared experiences and collaborative
+trips survive for the other people in them, no longer attributed to you. Hashed
 contact data is not retained after matching. Residual copies may persist briefly in
 routine backups or logs before being overwritten.
 
@@ -81,8 +83,13 @@ routine backups or logs before being overwritten.
 - **Permissions.** Contacts, location, photos, and camera access are all optional and
   controlled in your device Settings — you can grant or revoke them at any time.
 - **Edit your info.** You can update your name, handle, and profile photo in the app.
-- **Delete your account.** You can request deletion of your account and its associated
-  data by emailing us at **rushil.modali@gmail.com**, and we will remove it.
+- **Delete your account.** You can delete your account at any time from inside the
+  app: open your profile, tap the menu in the top right, and choose **Delete account**.
+  This permanently removes your profile, your rankings, your photos and your wishlist.
+  Experiences and trips you shared with other people remain in *their* lists, because
+  their rankings and notes are their own content — but they are no longer linked to
+  you. If you can't sign in, email us at **rushil.modali@gmail.com** and we'll remove
+  it for you.
 - Depending on where you live, you may have additional rights (such as access,
   correction, deletion, or portability). Contact us to exercise them.
 

@@ -68,7 +68,7 @@ index.js                    # registerRootComponent(App)
 src/
   lib/                      # data layer — screens NEVER touch supabase directly
     supabase.ts             # Supabase client (SecureStore session persistence)
-    auth.ts                 # getMyUserId, sendOtp, verifyOtp, signOut
+    auth.ts                 # getMyUserId, sendOtp, verifyOtp, signOut, deleteAccount
     me.ts                   # current user's experiences/trips/profile (shared qk cache)
     users.ts                # profile CRUD, handle validation, avatar update
     experiences.ts          # the SHARED half: getExperience, createExperience,
@@ -151,6 +151,9 @@ supabase/
                             #   auth.getUser() + per-user rate limit + details cache)
     match-contacts/index.ts # phone-hash contact matching (auth.getUser() + per-user hash
                             #   budget; the lookup itself is match_contact_hashes() in the DB)
+    delete-account/index.ts # deletes the CALLER's own account (App Store 5.1.1(v)); takes no
+                            #   user id — identity comes from auth.getUser(). Hands off shared
+                            #   content first, then storage files, then auth.admin.deleteUser
     push/index.ts           # (verify_jwt=false, shared-secret) sends one notifications row
                             #   to the recipient's devices via the Expo Push API
 cloudflare/
@@ -223,6 +226,38 @@ survives for everyone else. DB triggers then clean up: the last ranking leaving 
 standalone post deletes it, and leaving a trip stop reverts it to `planned`. Only
 `created_by` can delete the post outright, which removes it for everyone — the detail
 screen says so and offers "just leave" instead.
+
+### Account deletion (App Store 5.1.1(v))
+
+Any app offering account creation must let the user delete it **from inside the app** —
+"email us" is a rejection. The entry point is the account drawer (`AccountDrawer`,
+profile → menu → Delete account), behind a two-step confirm.
+
+The work is in the `delete-account` Edge Function, because deleting an auth user and
+clearing a user's Storage folder both need the service role. It takes **no user id**:
+the account deleted is whoever `auth.getUser()` says the caller is, so there's no
+parameter to tamper with (same shape as `match-contacts`).
+
+**The subtle part is that deleting a user takes other people's content with it.** Every
+FK into `public.users` is `ON DELETE CASCADE`, including two that are *not* ownership:
+`experiences.created_by` (who first logged it — not an owner) and `trips.user_id` (a
+trip can have joined members). A plain delete would therefore destroy shared posts for
+everyone who ranked them — taking *their* rankings, their own content — and delete
+collaborative trips out from under their members.
+
+So `transfer_account_content()` (migration `20261204010000`, service-role only) runs
+**first** and hands off anything that outlives the user:
+- a collaborative trip they own → the longest-standing joined member, whose
+  `trip_members` row is then deleted (the owner never has one);
+- authorship of a post someone else ranked → that earliest other ranker;
+- authorship of a stop in a surviving trip → that trip's (possibly new) owner. This is
+  what saves **planned** stops, which have no rankings at all by definition.
+
+It reassigns rather than nulling `created_by`, so the column stays non-null and no card,
+row or embed needs a "deleted user" case. Everything exclusively theirs then cascades
+away normally, and the existing `experience_rankings_cleanup` trigger prunes or
+re-plans whatever their departing rankings leave behind — the same path as
+`leaveExperience`, not a reimplementation of it.
 
 ### Collaborative trips (#67)
 A trip can have members: `trip_members (trip_id, user_id, status, invited_by)`. The

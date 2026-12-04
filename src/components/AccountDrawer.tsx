@@ -6,7 +6,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { User } from '@/types';
-import { signOut } from '@/lib/auth';
+import { signOut, deleteAccount } from '@/lib/auth';
 import { shareProfile, openWebPage, PRIVACY_URL, SUPPORT_URL } from '@/lib/share';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
@@ -128,6 +128,53 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
     });
   }
 
+  // Two steps on purpose. This is irreversible, it sits one row below Sign out, and
+  // the first alert is where the consequences are spelled out — a single "are you
+  // sure?" next to a red label is too easy to tap through by accident.
+  function handleDeleteAccount() {
+    close(() => {
+      Alert.alert(
+        'Delete account?',
+        'This permanently deletes your profile, your rankings, your photos and your '
+        + 'wishlist. Experiences and trips you shared with other people stay in their '
+        + 'lists. This cannot be undone.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => {
+              Alert.alert(
+                'Permanently delete?',
+                'Last chance — your account and its data will be gone for good.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete my account',
+                    style: 'destructive',
+                    onPress: async () => {
+                      try {
+                        // On success this signs out, and RootNavigator's
+                        // onAuthStateChange drops the app to the Auth stack.
+                        await deleteAccount();
+                      } catch {
+                        Alert.alert(
+                          'Could not delete your account',
+                          'Something went wrong and your account is unchanged. Check your '
+                          + 'connection and try again, or contact support from this menu.',
+                        );
+                      }
+                    },
+                  },
+                ],
+              );
+            },
+          },
+        ],
+      );
+    });
+  }
+
   function handleSignOut() {
     close(() => {
       Alert.alert('Sign out', 'Are you sure you want to sign out?', [
@@ -184,6 +231,9 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
 
                 <View style={styles.signOutGroup}>
                   <DrawerRow icon="log-out-outline" label="Sign out" onPress={handleSignOut} destructive />
+                  {/* Required by App Store Guideline 5.1.1(v): an app that offers
+                      account creation has to offer deletion from inside the app. */}
+                  <DrawerRow icon="trash-outline" label="Delete account" onPress={handleDeleteAccount} destructive />
                 </View>
               </View>
             </Animated.View>
