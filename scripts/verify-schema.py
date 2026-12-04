@@ -75,7 +75,19 @@ QUERIES = [
 ]
 
 # (function, POST body) — must all be denied to anon.
-LOCKED_RPCS = [('push_config', b'{}'), ('save_counts', b'{"exp_ids":[]}')]
+LOCKED_RPCS = [
+    ('push_config', b'{}'),
+    ('save_counts', b'{"exp_ids":[]}'),
+    # The places proxy's meter. Reachable as anon would mean a caller could burn
+    # quota (their own or someone else's) straight from the bundled anon key.
+    ('places_rate_limit', b'{"p_user":"00000000-0000-0000-0000-000000000000","p_action":"details"}'),
+]
+
+# Tables with NO client path at all: RLS on with no policies AND the default
+# anon/authenticated grants revoked, so anon must get a privilege error rather
+# than an empty list. (Owner-scoped tables like device_tokens are not here —
+# RLS filters those to [] with a 200, which this check can't distinguish.)
+LOCKED_TABLES = ['places_usage', 'places_cache']
 
 
 def main():
@@ -134,6 +146,22 @@ def main():
                     print(f'  ok      {fn} denied ({e.code})')
                 else:
                     print(f'  ?       {fn} HTTP {e.code}')
+
+        print('\n== security: service-role-only tables closed to anon ==')
+        for table in LOCKED_TABLES:
+            req = urllib.request.Request(
+                f'{url}/rest/v1/{table}?select=*&limit=1',
+                headers={'apikey': key, 'Authorization': f'Bearer {key}'},
+            )
+            try:
+                body = urllib.request.urlopen(req, timeout=30).read().decode()
+                print(f'  FAIL    {table} READABLE AS ANON: {body[:100]}')
+                failures.append(f'{table} exposed')
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403, 404):
+                    print(f'  ok      {table} denied ({e.code})')
+                else:
+                    print(f'  ?       {table} HTTP {e.code}')
 
     print()
     if failures:

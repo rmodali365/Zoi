@@ -610,3 +610,107 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 revoke all on function public.save_counts(uuid[]) from anon;
+
+
+-- ---------------------------------------------------------------------------
+-- Places proxy metering (#92 item 3) — see
+-- 20261204000000_places_rate_limit_and_cache.sql
+--
+-- `verify_jwt = true` on the places Edge Function only proves the bearer token is
+-- SIGNED, and the anon key is itself a signed JWT that ships in the app bundle. The
+-- function now derives a real user with auth.getUser(); these two tables are the
+-- server-side meter behind it. Neither is client-facing: RLS on with NO policies,
+-- and the default anon/authenticated grants revoked, so the only path in is the
+-- service role (which bypasses RLS) and the definer function below.
+-- ---------------------------------------------------------------------------
+
+-- Per-user fixed-window call counters. Keyed on auth.users, not public.users: an
+-- authenticated user has no profile row until SetupProfile writes one, and a
+-- public.users FK would make the limiter fail closed mid-signup.
+create table public.places_usage (
+  user_id      uuid        not null references auth.users(id) on delete cascade,
+  bucket       text        not null,
+  window_start timestamptz not null,
+  call_count   integer     not null default 0,
+  primary key (user_id, bucket, window_start)
+);
+
+alter table public.places_usage enable row level security;
+revoke all on public.places_usage from anon, authenticated;
+
+-- Atomic check-and-increment (the `on conflict do update ... returning` is what
+-- stops two concurrent calls both reading an under-limit count). Caps are generous
+-- for a debounced autocomplete UI and much tighter for `details`, which is the
+-- ~$17/1k billed one. Returns {allowed} or {allowed:false, retry_after, bucket}.
+create or replace function public.places_rate_limit(p_user uuid, p_action text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  lim      record;
+  v_window timestamptz;
+  v_count  integer;
+begin
+  for lim in
+    select *
+      from (values
+        -- action,          bucket,             window_seconds, max_calls
+        ('autocomplete', 'autocomplete:1m',   60,    90),
+        ('autocomplete', 'autocomplete:1h', 3600,  1200),
+        ('details',      'details:1m',        60,    20),
+        ('details',      'details:1h',      3600,   150)
+      ) as caps(action, bucket, window_seconds, max_calls)
+     where caps.action = p_action
+  loop
+    v_window := to_timestamp(
+      floor(extract(epoch from now()) / lim.window_seconds) * lim.window_seconds
+    );
+
+    insert into public.places_usage as u (user_id, bucket, window_start, call_count)
+    values (p_user, lim.bucket, v_window, 1)
+    on conflict (user_id, bucket, window_start)
+      do update set call_count = u.call_count + 1
+    returning u.call_count into v_count;
+
+    if v_count = 1 then
+      delete from public.places_usage
+       where user_id = p_user and bucket = lim.bucket and window_start < v_window;
+    end if;
+
+    if v_count > lim.max_calls then
+      return jsonb_build_object(
+        'allowed', false,
+        'bucket', lim.bucket,
+        'retry_after', greatest(1, ceil(extract(
+          epoch from (v_window + make_interval(secs => lim.window_seconds)) - now()
+        ))::int)
+      );
+    end if;
+  end loop;
+
+  return jsonb_build_object('allowed', true);
+end;
+$$;
+
+-- EXECUTE is granted to PUBLIC on creation and anon inherits through PUBLIC, so
+-- `revoke from anon` alone is a no-op. Anything in `public` is also an RPC endpoint.
+revoke execute on function public.places_rate_limit(uuid, text) from public, anon, authenticated;
+grant  execute on function public.places_rate_limit(uuid, text) to service_role;
+
+-- Shared place-details cache. The RAW Google response is stored (not our derived
+-- Location) so transform fixes apply to already-cached rows; field_mask is part of
+-- the key so widening the mask misses the cache instead of serving nulls for the TTL.
+create table public.places_cache (
+  place_id   text        not null,
+  field_mask text        not null,
+  response   jsonb       not null,
+  fetched_at timestamptz not null default now(),
+  primary key (place_id, field_mask)
+);
+
+create index places_cache_fetched_at on public.places_cache (fetched_at);
+
+alter table public.places_cache enable row level security;
+revoke all on public.places_cache from anon, authenticated;

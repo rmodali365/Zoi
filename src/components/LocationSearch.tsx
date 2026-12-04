@@ -46,10 +46,21 @@ export function LocationSearch({ value, onChange }: Props) {
     console.warn(
       `[LocationSearch] place ${stage} failed${status ? ` (HTTP ${status})` : ''}`,
       status === 403 ? '— Google rejected the key; check the GOOGLE_PLACES_API_KEY function secret' : '',
+      status === 401 ? '— no signed-in user; the places proxy requires a real session' : '',
       err,
     );
     if (stage === 'search' && reported.current) return;
     reported.current = true;
+    // 429 is the proxy's own per-user rate limit (#92 item 3), not an outage — it
+    // retries cleanly in a few seconds, so say that rather than "unavailable".
+    if (status === 429) {
+      show({
+        title: 'Slow down a moment',
+        message: 'Too many place lookups just now. Try again in a few seconds.',
+        icon: 'time-outline',
+      });
+      return;
+    }
     show({
       title: 'Place search is unavailable',
       message: status

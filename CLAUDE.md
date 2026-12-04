@@ -138,7 +138,8 @@ supabase/
   README.md                 # DB workflow
   config.toml               # project ref + function config (verify_jwt)
   functions/
-    places/index.ts         # Deno Edge Function: Google Places proxy (key server-side)
+    places/index.ts         # Deno Edge Function: Google Places proxy (key server-side;
+                            #   auth.getUser() + per-user rate limit + details cache)
     match-contacts/index.ts # phone-hash contact matching (service role, hashes only in transit)
     push/index.ts           # (verify_jwt=false, shared-secret) sends one notifications row
                             #   to the recipient's devices via the Expo Push API
@@ -452,10 +453,40 @@ SUPABASE_ACCESS_TOKEN=<token> supabase secrets set NAME=value --project-ref ckfp
 SUPABASE_ACCESS_TOKEN=<token> supabase functions deploy <name> --project-ref ckfpzzddogzdbjtxmahq
 ```
 
-`places` proxies Google Places (New). `verify_jwt = true`, so callers need a valid
-Supabase session — `supabase.functions.invoke('places', { body })` passes it automatically.
-The Google key is the `GOOGLE_PLACES_API_KEY` function secret, NOT a client env var.
-Functions are excluded from the app's `tsconfig` (they're Deno, not RN).
+`places` proxies Google Places (New). The Google key is the `GOOGLE_PLACES_API_KEY`
+function secret, NOT a client env var. Functions are excluded from the app's `tsconfig`
+(they're Deno, not RN).
+
+**`verify_jwt = true` is not an authorization check.** It only proves the bearer token is
+*signed* — and the anon key is itself a validly signed JWT that ships in the app bundle and
+is committed in `eas.json` (public repo). `places` was therefore an open, unmetered,
+GCP-billed Places endpoint (#92 item 3; Place Details Pro is ~$17/1k, so ~$6,100/hour for a
+scripted loop). Any function that costs money or touches real data must derive a user
+itself, the way `match-contacts` and `places` now do:
+
+```ts
+const caller = createClient(SUPABASE_URL, ANON_KEY, {
+  global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
+});
+const { data: { user } } = await caller.auth.getUser();
+if (!user) return json({ error: 'unauthorized' }, 401);
+```
+
+`places` adds two server-side controls on top (migration
+`20261204000000_places_rate_limit_and_cache`), both on tables with **no client path at all**
+— RLS on with zero policies *and* the default anon/authenticated grants revoked, so only the
+service role gets in:
+- `places_rate_limit(user, action)` — atomic per-user fixed-window counters in
+  `places_usage`, generous for debounced autocomplete, much tighter on `details`. A denial
+  is a 429 + `Retry-After`; LocationSearch shows a "slow down" banner for it rather than an
+  outage one. Fail-closed: a limiter error is a 503, never a free Google request.
+- `places_cache` — `details` responses keyed by `(place_id, field_mask)`, 30-day TTL. A
+  place resolves identically for everyone, so this is shared state, not per-user data. The
+  **raw** Google response is stored (not our derived `Location`) so transform fixes apply to
+  cached rows; the field mask is in the key so widening it misses rather than serving nulls.
+
+Restricting the Google key itself (API restrictions, daily quota, billing budget alert) is a
+GCP console change, not reachable from this repo — it's the complementary half of #92 item 3.
 
 ### Push notifications (#74)
 
