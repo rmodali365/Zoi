@@ -9,6 +9,3 @@ verify_jwt = true
 # is no user JWT. Authenticated instead by the x-push-secret shared secret.
 [functions.push]
 verify_jwt = false
-# Public share-link landing page — recipients aren't signed in.
-[functions.link]
-verify_jwt = false

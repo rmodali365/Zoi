@@ -295,10 +295,28 @@ low severity, but real. It's fixed by `20260814120000_lock_down_definer_function
 sorts after the push migration and so lands in the same promotion. Nothing to do
 separately; just don't leave the promotion half-done.
 
+## Pending promotion to prod
+
+Prod's ledger stops at `20261204000000_places_rate_limit_and_cache`. Everything after it
+is dev-only, so these all travel together in the next promotion:
+
+- `20261204100000_search_users_function`, `20261204110000_lock_invite_row_keys` and
+  `20261204120000_text_length_bounds` (#92 items 4, 7, 14).
+- `20261205100000_scope_user_directory_to_authenticated` (#92 items 1 + 16) is applied to
+  **dev only**. Until it lands on prod, `scripts/verify-schema.py prod` fails on two
+  checks — `users.Users can read all profiles` is `using (true)` for an unnamed role, and
+  the anon probe reads real names and handles straight out of prod. That is the finding,
+  not a flaky check. Take a backup first (`python3 scripts/backup-supabase.py prod`), push,
+  then re-run the verifier; it is non-breaking for installed builds, which only ever read
+  `users` with a session.
+
 ## Also needed before real users (#70)
 
 - **SMS**: prod still uses Supabase test OTPs. Outside users need Twilio.
-- **Universal links**: the `link` Edge Function's domain config has to match prod.
+- **Universal links**: served by the `zoisocial.com` Cloudflare Worker (`cloudflare/`),
+  which is domain-level and so environment-independent — nothing per-project to
+  promote. The `link` Edge Function it replaced was deleted from both projects
+  (#92 item 13).
 - **Storage**: both buckets (`experience-photos`, `avatars`) exist on prod with per-user
   folder RLS — verified, nothing to do.
 - ~~Drop `experiences_backup_20260813` from both databases once the refactor has

@@ -41,6 +41,14 @@ const DETAILS_FIELD_MASK =
 // TTL is almost all upside: it is the cheapest of the three controls by a wide margin.
 const DETAILS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+// CORS is deliberately a wildcard (#92 item 15). The only caller is the native iOS
+// app, which has no browser origin at all, and every request is authorized by a
+// bearer token that this function resolves to a real user — never by a cookie, so
+// there is no cross-site request to forge (and `*` cannot be combined with
+// credentialed requests in any browser anyway). An allowlist would not add a
+// control either: a browser blocked from *reading* the response still sends the
+// request, so what bounds abuse here is the auth check plus the per-user limits,
+// not the origin header. Revisit if a real web client is ever added.
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
