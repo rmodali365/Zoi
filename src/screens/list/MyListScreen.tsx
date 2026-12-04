@@ -344,6 +344,9 @@ export function MyListScreen({ navigation }: Props) {
                 <TouchableOpacity onPress={() => setTripPickerItem(item)} hitSlop={8} activeOpacity={0.7}>
                   <Ionicons name="add-circle-outline" size={24} color={COLORS.brand} />
                 </TouchableOpacity>
+                {/* Not gated by canSaveExperience (#88): the bookmark here only ever
+                    un-saves, and hiding it on a row that shouldn't have been saveable
+                    would strand that row with no way to remove it. */}
                 <TouchableOpacity onPress={() => unsave.mutate(item.id)} hitSlop={8} activeOpacity={0.7}>
                   <Ionicons name="bookmark" size={22} color={COLORS.brand} />
                 </TouchableOpacity>
