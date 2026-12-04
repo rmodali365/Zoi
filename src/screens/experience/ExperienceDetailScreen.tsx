@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View, StyleSheet, SafeAreaView, ScrollView, Image, TouchableOpacity, Alert,
   ActivityIndicator, useWindowDimensions, NativeSyntheticEvent, NativeScrollEvent,
@@ -18,6 +18,7 @@ import { leaveExperience, pooledPhotos } from '@/lib/rankings';
 import { getMyProfile } from '@/lib/me';
 import { getSavedIds, getSaveCounts, saveExperience, unsaveExperience } from '@/lib/saves';
 import { qk } from '@/lib/queryKeys';
+import { describeError } from '@/lib/errors';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { AvatarStack } from '@/components/ui/AvatarStack';
@@ -50,7 +51,13 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
   // staleTime: Infinity / refetchOnMount: false, so without this the screen
   // shows whatever it saw first. Same refetch-on-focus TripDetail uses.
   useFocusEffect(useCallback(() => { refetch(); }, [refetch]));
-  const { data: profile } = useQuery({ queryKey: qk.myProfile, queryFn: getMyProfile });
+  // Only used to work out whether you created this post, so a failed read costs
+  // the Delete option rather than the screen — but it still gets logged instead
+  // of silently downgrading what you can do here.
+  const { data: profile, error: profileError } = useQuery({ queryKey: qk.myProfile, queryFn: getMyProfile });
+  useEffect(() => {
+    if (profileError) console.warn(`[ExperienceDetail] profile read failed: ${describeError(profileError)}`);
+  }, [profileError]);
   const { data: savedIds = new Set<string>() } = useQuery({ queryKey: qk.savedIds, queryFn: getSavedIds });
 
   // "Mine" now means I have a ranking on this shared post — not that I own it.

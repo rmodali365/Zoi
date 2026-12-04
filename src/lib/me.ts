@@ -36,9 +36,15 @@ export async function getMyTrips(): Promise<Trip[]> {
   return (data ?? []) as Trip[];
 }
 
+// Throws when the read fails, rather than collapsing a failure into `null`: a
+// null profile is a legitimate state (no row yet, pre-SetupProfile), so folding
+// errors into it made a database permission error render as the placeholder
+// header — "Your Name", "@handle", silhouette avatar — and read as a UI
+// regression. Callers distinguish the two and report the failure (cf. 5dcf776).
 export async function getMyProfile(): Promise<User | null> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
-  const { data } = await supabase.from('users').select(USER_COLUMNS).eq('id', user.id).maybeSingle();
+  const { data, error } = await supabase.from('users').select(USER_COLUMNS).eq('id', user.id).maybeSingle();
+  if (error) throw error;
   return (data as User) ?? null;
 }

@@ -13,6 +13,9 @@ Consume **only** tokens. No domain knowledge.
 - `Avatar` — image + neutral placeholder, `size` prop.
 - `Chip` — selectable pill (brand tint when selected).
 - `Card` — bordered surface container.
+- `ErrorState` — "couldn't load this" block with an optional retry. Render it instead of a
+  screen's normal content when a read fails. It exists so a failure can't be mistaken for an
+  empty state: falling back to placeholder content makes a backend error look like a UI bug.
 - `SegmentedControl` — brand-accented segmented toggle.
 - `SheetBackdrop` — scrim + edge anchor for anything inside a `<Modal transparent>`.
   `anchor="bottom"` (default) is a bottom sheet and avoids the keyboard; `anchor="right"`
