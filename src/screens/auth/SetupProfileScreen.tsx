@@ -77,6 +77,7 @@ export function SetupProfileScreen({ route }: Props) {
                 autoCapitalize="words"
                 autoCorrect={false}
                 returnKeyType="next"
+                maxLength={50}
               />
             </View>
 
@@ -93,6 +94,7 @@ export function SetupProfileScreen({ route }: Props) {
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="done"
+                  maxLength={20}
                 />
               </View>
               {handle.length > 0 && handle !== handleClean && (

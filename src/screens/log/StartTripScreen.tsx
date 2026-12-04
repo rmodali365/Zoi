@@ -131,6 +131,7 @@ export function StartTripScreen({ navigation }: Props) {
             onChangeText={setTitle}
             placeholder="Lisbon 2026"
             placeholderTextColor={COLORS.textMuted}
+            maxLength={100}
           />
         </View>
 

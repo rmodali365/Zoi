@@ -629,6 +629,7 @@ export function TripDetailScreen({ navigation, route }: Props) {
                   placeholder="Add a note (optional) — e.g. book ahead"
                   placeholderTextColor={COLORS.textMuted}
                   multiline
+                  maxLength={500}
                 />
 
               </ScrollView>
@@ -736,10 +737,12 @@ export function TripDetailScreen({ navigation, route }: Props) {
               <TextInput
                 style={styles.noteInput} value={eTitle} onChangeText={setETitle}
                 placeholder="Trip name" placeholderTextColor={COLORS.textMuted}
+                maxLength={100}
               />
               <TextInput
                 style={styles.noteInput} value={eDest} onChangeText={setEDest}
                 placeholder="Destination (optional)" placeholderTextColor={COLORS.textMuted} autoCorrect={false}
+                maxLength={100}
               />
               <View style={styles.dateRow}>
                 <TextInput

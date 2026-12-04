@@ -336,6 +336,24 @@ was deep-navigated into (AddExperience can be the stack root).
   table grant has to go first, then re-grant the readable columns. Consequence for queries:
   **never `select('*')` on `users`** — `*` expands to `phone` and 42501s. Use
   `USER_COLUMNS` from `lib/users.ts`.
+- **Never interpolate user input into a PostgREST filter.** `.or()` / `.filter()` take
+  *filter syntax*, so a comma in the value closes the current clause and everything after
+  it becomes new clauses. User search did this and was a working oracle for `users.phone`
+  — a predicate may reference columns the caller can't select, so neither RLS nor the
+  column grant stops it (#92 item 4). Text search goes through the `search_users(q)`
+  definer function, where `q` is a bound parameter and the result shape is fixed; add new
+  searches the same way rather than escaping. The remaining `.or()` calls (`lib/me.ts`,
+  `lib/feed.ts`) interpolate only uuid lists that came back from the DB.
+- **The client is not a length limit.** Anyone with the bundled anon key can PATCH the
+  tables directly, so every user-writable text column carries a `*_text_bounds` check
+  (migration `20261204120000`), set above the client's `maxLength` — the check exists to
+  stop megabyte writes, not to encode the product limit twice. Keep both in step when a
+  field's limit changes.
+- **RLS can't restrict which columns an UPDATE touches.** `using (auth.uid() = user_id)`
+  on an invite row still let the row be re-pointed at another `trip_id` / `experience_id`
+  and come out 'joined' (#92 item 7). Identity columns on `trip_members` /
+  `experience_participants` are pinned by BEFORE UPDATE triggers; a policy whose row test
+  names only one column needs a trigger beside it.
 
 ## Database workflow (IMPORTANT)
 

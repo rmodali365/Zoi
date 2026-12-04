@@ -5,20 +5,19 @@ import { User } from '@/types';
 export type UserResult = Pick<User, 'id' | 'name' | 'handle' | 'avatar_url'>;
 
 // Search users by handle or name (excludes the current user).
+//
+// Goes through the `search_users` definer function rather than a PostgREST
+// filter. This used to interpolate the typed text into `.or(...)`, where a comma
+// closed the filter and let the caller append their own OR clauses — a working
+// oracle for the locked-down users.phone column (#92 item 4, migration
+// 20261204100000_search_users_function). As a bound parameter, `q` can't become
+// filter syntax, the function returns only the four public profile columns, and
+// it does the signed-in check and the 20-row limit itself.
 export async function searchUsers(query: string): Promise<UserResult[]> {
   const q = query.trim();
   if (q.length < 1) return [];
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
-
-  const { data, error } = await supabase
-    .from('users')
-    .select('id, name, handle, avatar_url')
-    .or(`handle.ilike.%${q}%,name.ilike.%${q}%`)
-    .neq('id', user.id)
-    .limit(20);
-
+  const { data, error } = await supabase.rpc('search_users', { q });
   if (error) throw error;
   return (data ?? []) as UserResult[];
 }
