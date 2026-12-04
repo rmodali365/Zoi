@@ -84,7 +84,7 @@ src/
     push.ts                 # push notifications: permission + Expo token registration,
                             #   badge count, tap -> deep link (no-ops off a real device)
     contacts.ts             # contacts -> Zoi users: hash phones on device, match server-side
-    share.ts                # shareProfile() — share sheet w/ https link (link Edge Function)
+    share.ts                # shareProfile() — share sheet w/ an https zoisocial.com link
     places.ts               # client wrapper for the `places` Edge Function
     storage.ts              # uploadExperiencePhotos() + uploadAvatar() — local URIs -> public URLs
     ranking.ts              # fractional-index helpers (used by BOTH rank_key and trip_position)
@@ -143,8 +143,10 @@ supabase/
     match-contacts/index.ts # phone-hash contact matching (service role, hashes only in transit)
     push/index.ts           # (verify_jwt=false, shared-secret) sends one notifications row
                             #   to the recipient's devices via the Expo Push API
-    link/index.ts           # public (verify_jwt=false) share-link landing page: opens the
-                            #   app via zoi:// or shows a get-the-app fallback
+cloudflare/
+  worker.js                 # zoisocial.com: Universal Links AASA + share landing pages
+                            #   (replaced the old `link` Edge Function, #75)
+  wrangler.toml             # Worker routes/config — deployed with `wrangler deploy`
 ```
 
 ## Core concepts
@@ -265,9 +267,11 @@ trips work as inspiration: a friend going to the same place browses your profile
   `TripPickerSheet` — place + kind only, your ranking/take stays yours; snapped to the right
   city section of the target trip). One-tap stop-copying and whole-trip forking were removed
   (#72): re-adding a place by hand produces a cleaner row (correct city + kind + your dates), or
-- **shares a profile** via the native share sheet (`lib/share.ts`) — an https link to the
-  public `link` Edge Function, which deep-links installed users into the app
-  (`zoi://user/<id>`) and shows a get-the-app fallback to everyone else.
+- **shares a profile** via the native share sheet (`lib/share.ts`) — an https
+  `zoisocial.com/user/<id>` link served by the Cloudflare Worker in `cloudflare/`, which
+  opens the app as a Universal Link when installed (`zoi://user/<id>` in dev) and shows a
+  get-the-app fallback to everyone else. The old `link` Edge Function that did this was
+  superseded by the Worker (#75) and deleted (#92 item 13).
 The Feed mixes followed users' ranked experiences and non-empty trips (newest first);
 experiences carry the author's rank position ("#3 of 41") — computed client-side in
 `getFeed()`. Tapping any experience anywhere opens the read-only **ExperienceDetail**
@@ -335,7 +339,12 @@ was deep-navigated into (AddExperience can be the stack root).
   `revoke select (phone) …` is a documented no-op while a table-level grant exists: the
   table grant has to go first, then re-grant the readable columns. Consequence for queries:
   **never `select('*')` on `users`** — `*` expands to `phone` and 42501s. Use
-  `USER_COLUMNS` from `lib/users.ts`.
+  `USER_COLUMNS` from `lib/users.ts`. Closing `phone` was only half of it, though: the
+  policy stayed `using (true)`, so the rest of the directory (name, handle, avatar) was
+  still enumerable with the anon key. Migration `20261205100000` scoped that policy
+  `to authenticated` and dropped anon's column grants, so **`anon` now reads nothing** —
+  every table refuses it or filters to zero rows, which `scripts/verify-schema.py`
+  asserts on every run.
 - **Never interpolate user input into a PostgREST filter.** `.or()` / `.filter()` take
   *filter syntax*, so a comma in the value closes the current clause and everything after
   it becomes new clauses. User search did this and was a working oracle for `users.phone`
@@ -411,8 +420,12 @@ change — it's a generated snapshot. To change the schema:
 
 4. **Verify** — `python3 scripts/verify-schema.py <dev|prod>`. A migration is only done
    when this passes, not when `db push` prints success; structural damage is silent. It
-   checks orphans, the app's real PostgREST query shapes, and that SECURITY DEFINER
-   functions stay closed to anon.
+   checks the snapshot against the migrations (see step 5), orphans, the app's real
+   PostgREST query shapes, RLS on every public table, the absence of `using (true)`
+   policies with no role named, that SECURITY DEFINER functions stay closed to anon, and
+   — with the anon key that ships in the app bundle — that `users`, `follows`, the
+   service-role-only tables and both storage buckets give up nothing without a session
+   (#92 item 16: those probes are what the four confirmed data holes needed).
 
 5. Update `schema.sql` snapshot to match; commit migration + snapshot together.
 

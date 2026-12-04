@@ -7,6 +7,13 @@ version history of every schema change in git and lets the DB be rebuilt from sc
 `schema.sql` is a **generated snapshot** of the full current schema for quick reading.
 It is NOT applied to the database — do not hand-edit it to make changes.
 
+Updating the snapshot in the same commit as the migration is a hard rule, and it is
+now enforced: `python3 scripts/verify-schema.py <dev|prod>` fails when the snapshot
+is missing an object the migrations create, still names one they dropped, or carries
+a `revoke … on function … from anon` that doesn't name `public` (a no-op). The
+snapshot had drifted two migrations behind (#92 item 11), which meant rebuilding a
+database from it reintroduced definer functions that were open to anon.
+
 > **Two databases now.** `Zoi` (dev) and `zoi-prod` both exist, and prod has real users.
 > The Management API method below writes the schema but records nothing, which is how
 > prod drifted three migrations behind. See **[docs/deployment.md](../docs/deployment.md)**

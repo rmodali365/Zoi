@@ -3,29 +3,48 @@
 
     python3 scripts/verify-schema.py prod
 
-Three classes of check, because each catches failures the others miss:
+Five classes of check, because each catches failures the others miss:
 
-  1. Structural — did the data survive? Orphans, and ranked posts with no
+  1. Snapshot — supabase/schema.sql must describe every object the migrations
+     create. Local, no network. The snapshot drifted two migrations behind
+     once (#92 item 11), so rebuilding a database from it reintroduced fixed
+     holes; this also rejects the `revoke … on function … from anon` pattern,
+     which is a documented no-op while the default PUBLIC grant stands.
+  2. Structural — did the data survive? Orphans, and ranked posts with no
      ranking (which would silently vanish from every list).
-  2. PostgREST shapes — the app's real queries. Embed ambiguity (PGRST201)
+  3. PostgREST shapes — the app's real queries. Embed ambiguity (PGRST201)
      only ever shows up at runtime, and nearly every path from a table to
      `users` is ambiguous, so all of them must name their FK.
-  3. Security — SECURITY DEFINER functions must not be callable by anon.
-     Postgres grants EXECUTE to PUBLIC by default and `revoke ... from anon`
-     does NOT undo that; this once left the push secret world-readable.
+  4. Grants and policies, read out of the catalog: RLS on every public table,
+     no policy that is `using (true)` for an unnamed role, and `phone` not
+     select-able by anon or authenticated.
+  5. Anon probes — what the key that ships in the app bundle can actually
+     read. SECURITY DEFINER functions (Postgres grants EXECUTE to PUBLIC by
+     default and `revoke … from anon` does NOT undo that — this once left the
+     push secret world-readable), the service-role-only tables, and the
+     tables/buckets that must need a session.
+
+Classes 4 and 5 exist because the audit's four confirmed data holes (#92 items
+1, 2, 5, 6: users.phone, a world-readable backup table, the follow graph, and
+storage listing) were all invisible to classes 1-3. Each hole is one row in a
+table below now.
 
 Exit code is non-zero if anything fails, so it can gate a deploy.
 """
 
+import glob
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _supabase import anon_key, die, label_for, resolve_ref, run_sql  # noqa: E402
+from _supabase import (  # noqa: E402
+    REPO, anon_key, die, label_for, resolve_ref, run_sql, service_key,
+)
 
 STRUCTURAL = """
 select
@@ -92,6 +111,155 @@ LOCKED_RPCS = [
 # RLS filters those to [] with a 200, which this check can't distinguish.)
 LOCKED_TABLES = ['places_usage', 'places_cache']
 
+# Tables the app only ever reads with a session, and the projection to ask for.
+# The projection is the whole point: `select=*` on users 42501s on `phone` alone,
+# which is exactly why the directory leak (#92 item 1) read as closed after the
+# column grants landed — every other column was still anon-readable. Ask for the
+# columns that leaked.
+SESSION_ONLY_READS = [
+    ('users', 'id,name,handle'),
+    ('follows', 'follower_id,following_id'),
+    ('experiences', 'id,title'),
+    ('trips', 'id,title'),
+    ('experience_rankings', 'experience_id,rank_key'),
+]
+
+# Buckets whose `select` policy also authorizes the storage LIST api — anon
+# walking these returned every user's folder, keyed by user id (#92 item 6).
+LOCKED_BUCKETS = ['avatars', 'experience-photos']
+
+# Catalog-level invariants. Each line is one of the four confirmed holes:
+#   rls_disabled      — `create table as` leaves RLS off and Supabase grants anon
+#                       select on new public tables, which is all item 2 was.
+#   blanket_policies  — `using (true)` with no `to` clause includes anon (items 1, 5, 6).
+#   *_reads_phone     — RLS cannot hide a column; only column grants can (item 1).
+GRANTS_AND_POLICIES = """
+select
+  coalesce((select string_agg(c.relname, ', ' order by c.relname)
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind = 'r'
+       and not c.relrowsecurity), '')                                     as rls_disabled,
+  coalesce((select string_agg(format('%s.%s (%s)', tablename, policyname, cmd), '; '
+                              order by tablename, policyname)
+     from pg_policies
+     where schemaname in ('public', 'storage')
+       and (qual = 'true' or with_check = 'true')
+       and roles::text[] && array['public']::text[]), '')                 as blanket_policies,
+  has_column_privilege('anon', 'public.users', 'phone', 'select')         as anon_reads_phone,
+  has_column_privilege('authenticated', 'public.users', 'phone', 'select') as auth_reads_phone
+"""
+
+# Service-role row counts, so an empty anon read can be told apart from an empty
+# table. Without this the probes below pass vacuously on a fresh database.
+ROW_COUNTS = 'select ' + ', '.join(
+    [f'(select count(*) from {t}) as {t}' for t, _ in SESSION_ONLY_READS]
+    + [f"(select count(*) from storage.objects where bucket_id = '{b}') as \"bucket:{b}\""
+       for b in LOCKED_BUCKETS]
+)
+
+SNAPSHOT = os.path.join(REPO, 'supabase', 'schema.sql')
+MIGRATIONS = os.path.join(REPO, 'supabase', 'migrations')
+
+# `create [or replace] table|function|trigger [if not exists] [public.]name`, and the
+# matching drops. Indexes and policies are deliberately left out: they are renamed and
+# replaced often enough that tracking them by name here would cost more than it caught.
+OBJECT_RE = re.compile(
+    r'\b(create|drop)\s+(?:or\s+replace\s+)?(table|function|trigger)\s+'
+    r'(?:if\s+(?:not\s+)?exists\s+)?(?:public\.)?"?([a-z0-9_]+)"?',
+    re.IGNORECASE,
+)
+
+# Which table each trigger hangs off, so that dropping a table takes its triggers with
+# it here the way it does in Postgres — otherwise every trigger on a since-dropped
+# table reads as missing from the snapshot.
+TRIGGER_TABLE_RE = re.compile(
+    r'create\s+trigger\s+"?([a-z0-9_]+)"?[^;]*?\bon\s+(?:public\.)?"?([a-z0-9_]+)"?',
+    re.IGNORECASE | re.DOTALL,
+)
+
+# The no-op revoke. Every function is created with EXECUTE granted to PUBLIC, and
+# anon/authenticated inherit through it, so a revoke that doesn't name `public`
+# changes nothing — the hole 20260814120000_lock_down_definer_functions exists to
+# close. Migrations are forward-only history, so only the ones written AFTER that
+# lockdown are held to this; the snapshot describes the present, so it always is.
+REVOKE_RE = re.compile(r'revoke\s+(?:all|execute)[^;]*?on\s+function[^;]*?from\s+([^;]+);',
+                       re.IGNORECASE | re.DOTALL)
+LOCKDOWN_VERSION = '20260814120000'
+
+COMMENT_RE = re.compile(r'--[^\n]*')
+
+
+def uncommented(sql: str) -> str:
+    """Blank out `--` comments, preserving length so byte offsets still line up.
+
+    The checks below quote line numbers back at the reader, and a comment mentioning
+    a dropped object must not count as describing it.
+    """
+    return COMMENT_RE.sub(lambda m: ' ' * len(m.group(0)), sql)
+
+
+def check_snapshot():
+    """supabase/schema.sql must describe every object the migrations leave behind.
+
+    Local and offline. Drift here is invisible to every other check in this file —
+    the snapshot is read by people and by anyone rebuilding a database, not by
+    PostgREST — which is how it ended up two migrations behind (#92 item 11).
+    """
+    failures = []
+    paths = sorted(glob.glob(os.path.join(MIGRATIONS, '*.sql')))
+    sources = {path: uncommented(open(path).read()) for path in paths}
+    on_table = {}   # trigger name -> the table it is defined on
+    for sql in sources.values():
+        on_table.update({t: tbl for t, tbl in TRIGGER_TABLE_RE.findall(sql)})
+
+    live = {}   # object name -> kind, as of the last migration that mentions it
+    dropped = {}
+    for path in paths:
+        for verb, kind, name in OBJECT_RE.findall(sources[path]):
+            kind = kind.lower()
+            if verb.lower() == 'create':
+                live[name] = kind
+                dropped.pop(name, None)
+                continue
+            live.pop(name, None)
+            dropped[name] = (kind, os.path.basename(path))
+            if kind == 'table':
+                for trigger in [t for t, tbl in on_table.items() if tbl == name and t in live]:
+                    live.pop(trigger)
+                    dropped[trigger] = ('trigger', os.path.basename(path))
+
+    snapshot = uncommented(open(SNAPSHOT).read())
+    missing = sorted(n for n in live if n not in snapshot)
+    stale = sorted(n for n in dropped if n in snapshot)
+
+    for name in missing:
+        print(f'  FAIL    {live[name]} {name} is in the migrations, not in schema.sql')
+        failures.append(f'snapshot missing {name}')
+    for name in stale:
+        kind, where = dropped[name]
+        print(f'  FAIL    {kind} {name} was dropped ({where}) but is still in schema.sql')
+        failures.append(f'snapshot stale {name}')
+    if not missing and not stale:
+        print(f'  ok      schema.sql covers all {len(live)} objects the migrations create')
+
+    # The no-op revoke pattern, in the snapshot and in any migration newer than the
+    # lockdown that corrected it.
+    noops = 0
+    for path in [SNAPSHOT] + [p for p in paths
+                              if os.path.basename(p).split('_')[0] > LOCKDOWN_VERSION]:
+        text = open(path).read()
+        for m in REVOKE_RE.finditer(uncommented(text)):
+            if 'public' in m.group(1).lower():
+                continue
+            noops += 1
+            line = text[:m.start()].count('\n') + 1
+            print(f'  FAIL    {os.path.basename(path)}:{line} revokes EXECUTE without naming '
+                  f'public — a no-op while the default PUBLIC grant stands')
+            failures.append(f'no-op revoke in {os.path.basename(path)}')
+    if not noops:
+        print('  ok      no revoke-without-public left anywhere it would be a no-op')
+    return failures
+
 
 def main():
     if len(sys.argv) < 2:
@@ -99,7 +267,10 @@ def main():
     ref = resolve_ref(sys.argv[1])
     failures = []
 
-    print(f'== structural ({label_for(ref)}) ==')
+    print('== snapshot (supabase/schema.sql vs the migrations) ==')
+    failures += check_snapshot()
+
+    print(f'\n== structural ({label_for(ref)}) ==')
     rows = run_sql(ref, STRUCTURAL)
     if isinstance(rows, dict):
         die(f'query failed: {rows.get("message")}')
@@ -114,16 +285,47 @@ def main():
             failures.append('created_by missing')
         print(f'  {k:<24} {v}{flag}')
 
+    print('\n== grants and policies ==')
+    rows = run_sql(ref, GRANTS_AND_POLICIES)
+    if isinstance(rows, dict):
+        die(f'query failed: {rows.get("message")}')
+    cat = rows[0]
+    if cat['rls_disabled']:
+        print(f'  FAIL    RLS disabled on: {cat["rls_disabled"]}')
+        failures.append('RLS disabled on ' + cat['rls_disabled'])
+    else:
+        print('  ok      every public table has RLS enabled')
+    if cat['blanket_policies']:
+        print(f'  FAIL    policy is true for an unnamed role (so anon too): '
+              f'{cat["blanket_policies"]}')
+        failures.append('blanket policy: ' + cat['blanket_policies'])
+    else:
+        print('  ok      no policy grants everything to an unnamed role')
+    for role, col in (('anon', 'anon_reads_phone'), ('authenticated', 'auth_reads_phone')):
+        if cat[col]:
+            print(f'  FAIL    {role} can select users.phone')
+            failures.append(f'{role} reads phone')
+        else:
+            print(f'  ok      {role} cannot select users.phone')
+
     url, key = anon_key(ref)
+    svc = service_key(ref)
     if not key:
         print('\n(no eas.json profile targets this ref — skipping HTTP checks)')
     else:
+        # Shapes are checked with the service_role key, not anon: `users` is closed to
+        # anon now, so an embed that reaches it fails on privileges before PostgREST
+        # gets as far as reporting an ambiguous relationship. The role is irrelevant to
+        # what this check is for — PGRST201/42703 are schema-level, not row-level — and
+        # authorization is covered by the anon probes below.
         print('\n== postgrest query shapes ==')
-        for name, table, select in QUERIES:
+        if not svc:
+            print('  ?       no service_role key available — skipped')
+        for name, table, select in (QUERIES if svc else []):
             qs = urllib.parse.urlencode({'select': select, 'limit': '1'})
             req = urllib.request.Request(
                 f'{url}/rest/v1/{table}?{qs}',
-                headers={'apikey': key, 'Authorization': f'Bearer {key}'},
+                headers={'apikey': svc, 'Authorization': f'Bearer {svc}'},
             )
             try:
                 urllib.request.urlopen(req, timeout=30).read()
@@ -165,6 +367,53 @@ def main():
                     print(f'  ok      {table} denied ({e.code})')
                 else:
                     print(f'  ?       {table} HTTP {e.code}')
+
+        print('\n== security: nothing readable without a session ==')
+        counts = run_sql(ref, ROW_COUNTS)
+        counts = {} if isinstance(counts, dict) else counts[0]
+        for table, select in SESSION_ONLY_READS:
+            total = counts.get(table)
+            req = urllib.request.Request(
+                f'{url}/rest/v1/{table}?select={select}&limit=1',
+                headers={'apikey': key, 'Authorization': f'Bearer {key}'},
+            )
+            try:
+                body = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+            except urllib.error.HTTPError as e:
+                code = e.code
+                if code in (401, 403):
+                    print(f'  ok      {table} denied to anon ({code})')
+                else:
+                    print(f'  ?       {table} HTTP {code}')
+                continue
+            if body:
+                print(f'  FAIL    {table} READABLE AS ANON ({select}): {str(body)[:100]}')
+                failures.append(f'{table} readable by anon')
+            elif total:
+                print(f'  ok      {table} filtered to 0 rows for anon (of {total})')
+            else:
+                print(f'  ?       {table} is empty for everyone — proves nothing')
+
+        for bucket in LOCKED_BUCKETS:
+            total = counts.get(f'bucket:{bucket}')
+            req = urllib.request.Request(
+                f'{url}/storage/v1/object/list/{bucket}', method='POST',
+                data=json.dumps({'prefix': '', 'limit': 2}).encode(),
+                headers={'apikey': key, 'Authorization': f'Bearer {key}',
+                         'Content-Type': 'application/json'},
+            )
+            try:
+                body = json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+            except urllib.error.HTTPError as e:
+                print(f'  ok      storage list {bucket} denied to anon ({e.code})')
+                continue
+            if body:
+                print(f'  FAIL    storage list {bucket} WALKABLE AS ANON: {str(body)[:100]}')
+                failures.append(f'{bucket} listable by anon')
+            elif total:
+                print(f'  ok      storage list {bucket} empty for anon (of {total} objects)')
+            else:
+                print(f'  ?       bucket {bucket} is empty — proves nothing')
 
     print()
     if failures:

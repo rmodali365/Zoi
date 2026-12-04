@@ -14,6 +14,15 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 
+// CORS is deliberately a wildcard (#92 item 15). The only caller is the native iOS
+// app, which has no browser origin at all, and every request is authorized by a
+// bearer token that this function resolves to a real user — never by a cookie, so
+// there is no cross-site request to forge (and `*` cannot be combined with
+// credentialed requests in any browser anyway). An allowlist would not add a
+// control either: a browser blocked from *reading* the response still sends the
+// request, so what bounds abuse here is the auth check — and, still open, the
+// per-request cap and rate limit tracked as #92 item 8 — not the origin header.
+// Revisit if a real web client is ever added.
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',

@@ -2,6 +2,14 @@
 -- This file is NOT applied to the DB. The source of truth is supabase/migrations/.
 -- To change the schema, add a new migration file (see supabase/README.md), then
 -- update this snapshot to match. Do not hand-edit this to make schema changes.
+--
+-- Updating it is not optional bookkeeping: people read this file, and anyone
+-- rebuilding a database from it gets whatever it says. It once sat two migrations
+-- behind (#92 item 11) while still carrying the `revoke … from anon` pattern that
+-- 20260814120000 exists to correct — so a rebuild reopened a fixed hole. The first
+-- section of `python3 scripts/verify-schema.py <dev|prod>` now fails if this file
+-- is missing an object the migrations create, still names one they dropped, or
+-- revokes EXECUTE on a function without naming `public`.
 
 -- Users (extends Supabase auth.users)
 create table public.users (
@@ -24,8 +32,13 @@ create table public.users (
 
 alter table public.users enable row level security;
 
-create policy "Users can read all profiles"
-  on public.users for select using (true);
+-- Readable by signed-in users only, with the role named explicitly. The baseline's
+-- `using (true)` applied to anon too, which made the whole directory (name, handle,
+-- avatar) a public endpoint for anyone holding the bundled anon key — see migration
+-- 20261205100000_scope_user_directory_to_authenticated.
+create policy "Authenticated users can read profiles"
+  on public.users for select to authenticated
+  using (auth.uid() is not null);
 
 create policy "Users can update their own profile"
   on public.users for update using (auth.uid() = id);
@@ -40,7 +53,10 @@ create policy "Users can insert their own profile"
 -- is how `match-contacts` still hashes phones. Inserts/updates are unaffected.
 revoke select on public.users from anon, authenticated;
 grant  select (id, name, handle, avatar_url, created_at)
-  on public.users to anon, authenticated;
+  on public.users to authenticated;
+-- anon gets no column back at all (20261205100000): with the grant gone it is refused
+-- with a 42501 rather than an empty list, which is also what makes the anon probe in
+-- scripts/verify-schema.py unambiguous.
 
 -- User search. It lives here, with `q` as a bound parameter, because the client
 -- used to interpolate the typed text into a PostgREST `or=` filter — where a comma
@@ -86,6 +102,10 @@ create policy "Authenticated users can read follows"
 
 create policy "Users can manage their own follows"
   on public.follows for all using (auth.uid() = follower_id);
+
+-- The policy above already excludes anon; dropping the grant means anon is refused
+-- instead of handed an empty list (20261205100000).
+revoke select on public.follows from anon;
 
 
 -- Auto-update updated_at (shared by trips + experiences)
@@ -433,8 +453,14 @@ language sql stable security definer set search_path = public as $$
   );
 $$;
 
-revoke all on function public.can_rank_experience(uuid, uuid) from anon;
-revoke all on function public.can_edit_experience(uuid, uuid) from anon;
+-- Called from RLS policies, so `authenticated` must keep EXECUTE; only the blanket
+-- PUBLIC grant goes. `revoke ... from anon` alone is a no-op — anon inherits EXECUTE
+-- through PUBLIC (20260814120000_lock_down_definer_functions).
+revoke execute on function public.can_rank_experience(uuid, uuid) from public, anon;
+grant  execute on function public.can_rank_experience(uuid, uuid) to authenticated;
+
+revoke execute on function public.can_edit_experience(uuid, uuid) from public, anon;
+grant  execute on function public.can_edit_experience(uuid, uuid) to authenticated;
 
 -- Ranking something makes you one of its people, and marks the post done.
 create or replace function public.on_ranking_added()
@@ -522,7 +548,10 @@ set search_path = public as $$
   );
 $$;
 
-revoke all on function public.is_trip_member(uuid, uuid) from anon;
+-- Same as the two above: strip PUBLIC, keep the explicit `authenticated` grant the
+-- policies need (20260814120000_lock_down_definer_functions).
+revoke execute on function public.is_trip_member(uuid, uuid) from public, anon;
+grant  execute on function public.is_trip_member(uuid, uuid) to authenticated;
 
 create policy "Authenticated users can read trip members"
   on public.trip_members for select
@@ -722,7 +751,100 @@ language sql stable security definer set search_path = public as $$
   group by s.experience_id;
 $$;
 
-revoke all on function public.save_counts(uuid[]) from anon;
+-- Aggregates only, but still a definer function over an owner-private table, so
+-- PUBLIC goes and only `authenticated` keeps it (20260814120000).
+revoke execute on function public.save_counts(uuid[]) from public, anon;
+grant  execute on function public.save_counts(uuid[]) to authenticated;
+
+
+-- ---------------------------------------------------------------------------
+-- Push notifications (#74) — see 20260814000000_push_notifications.sql
+--
+-- Push mirrors the in-app activity feed instead of duplicating it: ONE trigger on
+-- `notifications` insert fans each row out to the recipient's devices, so every
+-- type (and any type added later) gets a push for free. Delivery is async and
+-- fire-and-forget via pg_net — a failed push must never roll back the write that
+-- caused it.
+-- ---------------------------------------------------------------------------
+
+create extension if not exists pg_net with schema extensions;
+
+-- Expo push tokens, one row per device. Keyed by the token itself so a device
+-- reassigned to another account moves rather than duplicating.
+create table public.device_tokens (
+  token text primary key,
+  user_id uuid not null references public.users(id) on delete cascade,
+  platform text check (platform in ('ios', 'android')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index device_tokens_user on public.device_tokens (user_id);
+
+alter table public.device_tokens enable row level security;
+
+-- Tokens are addressable secrets — never world-readable, unlike the rest of the
+-- app's data. Only the owner touches their own; the `push` function uses the
+-- service role.
+create policy "Users manage their own device tokens"
+  on public.device_tokens for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+create trigger device_tokens_updated_at
+  before update on public.device_tokens
+  for each row execute function update_updated_at();
+
+-- Endpoint + shared secret live in Vault, not here: they differ per environment
+-- (dev vs zoi-prod) and one is a credential. Until both exist this returns nulls
+-- and the trigger below no-ops, so a fresh database (or a restored backup) simply
+-- has push disabled rather than erroring on every notification. Set them with
+--   select vault.create_secret('https://<ref>.supabase.co/functions/v1/push', 'push_endpoint');
+--   select vault.create_secret('<random string>', 'push_secret');
+create or replace function public.push_config()
+returns table (endpoint text, secret text)
+language sql stable security definer set search_path = vault, public as $$
+  select
+    (select decrypted_secret from vault.decrypted_secrets where name = 'push_endpoint'),
+    (select decrypted_secret from vault.decrypted_secrets where name = 'push_secret');
+$$;
+
+-- This one returns a CREDENTIAL, and every function is created with an EXECUTE
+-- grant to PUBLIC that `revoke ... from anon` does not remove — which is how
+-- `POST /rest/v1/rpc/push_config` was readable with the bundled anon key until
+-- 20260814120000_lock_down_definer_functions. Nothing but the definer-owned
+-- trigger needs it, so PUBLIC, anon and authenticated all lose it.
+revoke execute on function public.push_config() from public, anon, authenticated;
+
+create or replace function public.push_on_notification()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare cfg record;
+begin
+  select * into cfg from public.push_config();
+  if cfg.endpoint is null or cfg.secret is null then
+    return new; -- push not configured in this environment
+  end if;
+
+  -- pg_net queues the request and returns immediately. The function is handed only
+  -- a row id and re-reads everything with the service role, so neither the copy nor
+  -- the recipient can be forged by whoever triggered the write.
+  perform net.http_post(
+    url := cfg.endpoint,
+    body := jsonb_build_object('notification_id', new.id),
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-push-secret', cfg.secret
+    ),
+    timeout_milliseconds := 5000
+  );
+
+  return new;
+end;
+$$;
+
+create trigger notifications_push
+  after insert on public.notifications
+  for each row execute function public.push_on_notification();
 
 
 -- ---------------------------------------------------------------------------

@@ -60,6 +60,33 @@ def anon_key(ref: str):
     return None, None
 
 
+def service_key(ref: str):
+    """The project's service_role key, fetched with the Management API.
+
+    Needed because the app's PostgREST queries can no longer be shape-checked with
+    the anon key: `users` is closed to anon (20261205100000), so every embed that
+    reaches it 42501s before PostgREST ever reports an ambiguous relationship.
+    Returns None if the API doesn't hand one back.
+    """
+    out = subprocess.run(
+        [
+            'curl', '-s', f'https://api.supabase.com/v1/projects/{ref}/api-keys?reveal=true',
+            '-H', f'Authorization: Bearer {access_token()}',
+        ],
+        capture_output=True, text=True, timeout=60,
+    ).stdout
+    try:
+        keys = json.loads(out)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(keys, list):
+        return None
+    for k in keys:
+        if k.get('name') == 'service_role' and k.get('api_key'):
+            return k['api_key']
+    return None
+
+
 def run_sql(ref: str, sql: str):
     """Execute SQL via the Management API. Returns parsed JSON.
 
