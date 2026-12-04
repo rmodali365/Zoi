@@ -23,7 +23,7 @@ import { leaveTrip } from '@/lib/tripMembers';
 import { resolveTripCity } from '@/lib/cities';
 import { KIND_SEGMENTS, kindFromPlaceTypes, kindIcon, isRankable, stopSubtitle } from '@/lib/stops';
 import { todayString } from '@/lib/dates';
-import { getSavedIds, saveExperience, unsaveExperience } from '@/lib/saves';
+import { getSavedIds, saveExperience, unsaveExperience, canSaveExperience } from '@/lib/saves';
 import { uploadExperiencePhotos } from '@/lib/storage';
 import { getMyUserId } from '@/lib/auth';
 import { qk } from '@/lib/queryKeys';
@@ -528,6 +528,7 @@ export function TripDetailScreen({ navigation, route }: Props) {
                     canEdit={canEdit}
                     onRank={() => rankStop(stop)}
                     saved={savedIds.has(stop.id)}
+                    canSave={canSaveExperience(stop, myUserId) || savedIds.has(stop.id)}
                     onToggleSave={() => toggleSave.mutate({ id: stop.id, saved: savedIds.has(stop.id) })}
                     onMove={() => setMoveItem(stop)}
                     memberIds={tripMemberIds}
@@ -783,6 +784,9 @@ type RowProps = {
   onMove: () => void;
   onRank: () => void;
   saved: boolean;
+  // A stop you were on is already yours, so it isn't want-to-do material (#88);
+  // an existing save stays toggleable so it can be removed.
+  canSave: boolean;
   onToggleSave: () => void;
   // Tapping the row body opens the experience detail screen.
   onOpen: () => void;
@@ -809,7 +813,7 @@ function rankedLine(stop: RankedExperience, memberIds: Set<string>): string | nu
 // ranking to the same post); non-members get "save to Want-to-do".
 function ItineraryRow({
   stop, isShared, editing, canUp, canDown, onMoveUp, onMoveDown, onDelete, onMove,
-  canEdit, onRank, saved, onToggleSave, onOpen, memberIds,
+  canEdit, onRank, saved, canSave, onToggleSave, onOpen, memberIds,
 }: RowProps & { memberIds: Set<string> }) {
   // "Planned" for YOU: you haven't ranked this, whatever your trip mates did. A
   // stay/transport is never rankable, so it stays "planned" for everyone.
@@ -877,7 +881,7 @@ function ItineraryRow({
         // Visitors can only save a rankable stop to their Wishlist — the old
         // "add to my trip" + went away with stop-copying (Part 3 of #72), and
         // logistics were never savable content.
-        stop.rankings.length > 0 && isRankable(stop.kind) ? (
+        stop.rankings.length > 0 && isRankable(stop.kind) && canSave ? (
           <TouchableOpacity onPress={onToggleSave} hitSlop={6}>
             <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={22} color={COLORS.accent} />
           </TouchableOpacity>

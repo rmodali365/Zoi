@@ -8,7 +8,8 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { FeedStackParamList } from '@/types';
 import { getFeed, FeedEntry } from '@/lib/feed';
-import { getSavedIds, saveExperience, unsaveExperience } from '@/lib/saves';
+import { getSavedIds, saveExperience, unsaveExperience, canSaveExperience } from '@/lib/saves';
+import { getMyUserId } from '@/lib/auth';
 import { getUnreadCount } from '@/lib/notifications';
 import { qk } from '@/lib/queryKeys';
 import { ExperienceCard } from '@/components/ExperienceCard';
@@ -35,6 +36,12 @@ export function FeedScreen({ navigation }: Props) {
     queryKey: qk.notificationsUnread,
     queryFn: getUnreadCount,
   });
+  // Only used to tell your own outings apart from other people's, which decides
+  // whether a card offers the bookmark at all (#88).
+  const { data: myUserId = null } = useQuery({
+    queryKey: qk.myUserId,
+    queryFn: getMyUserId,
+  });
 
   // Optimistic bookmark toggle; reverts on error. Persisted to public.saves and the
   // Want-to-do list (qk.saves) is invalidated so My List reflects the change.
@@ -54,7 +61,10 @@ export function FeedScreen({ navigation }: Props) {
     onError: (_e, _v, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(qk.savedIds, ctx.prev);
     },
+    // BOTH caches, or the Feed's bookmark state drifts from the server and stays
+    // drifted — which is how this screen diverged from every other save surface (#88).
     onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: qk.savedIds });
       queryClient.invalidateQueries({ queryKey: qk.saves });
     },
   });
@@ -115,8 +125,14 @@ export function FeedScreen({ navigation }: Props) {
                 onPressAuthor={() => navigation.navigate('UserProfile', {
                   userId: entry.item.ranked[0]?.user_id ?? entry.item.created_by,
                 })}
+                // An outing you were on isn't want-to-do material. A save that
+                // already exists keeps its bookmark so it stays removable.
                 saved={savedIds.has(entry.item.id)}
-                onToggleSave={() => toggle.mutate({ id: entry.item.id, wasSaved: savedIds.has(entry.item.id) })}
+                onToggleSave={
+                  canSaveExperience(entry.item, myUserId) || savedIds.has(entry.item.id)
+                    ? () => toggle.mutate({ id: entry.item.id, wasSaved: savedIds.has(entry.item.id) })
+                    : undefined
+                }
               />
             )
           }

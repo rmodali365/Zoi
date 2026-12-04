@@ -22,14 +22,38 @@ export async function getSavedIds(): Promise<Set<string>> {
   return new Set((data ?? []).map((r: { experience_id: string }) => r.experience_id));
 }
 
+// Idempotent on purpose: `saves` is PRIMARY KEY (user_id, experience_id), so a
+// bare insert turns any drift between the client's bookmark state and the server
+// into a hard 23505 — the mutation throws, the optimistic bookmark rolls back,
+// and the user just sees saving "not work" (#88). Saving something already saved
+// is a no-op, not an error.
 export async function saveExperience(experienceId: string): Promise<void> {
   haptics.lightTap();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return;
   const { error } = await supabase
     .from('saves')
-    .insert({ user_id: user.id, experience_id: experienceId });
+    .upsert(
+      { user_id: user.id, experience_id: experienceId },
+      { onConflict: 'user_id,experience_id', ignoreDuplicates: true },
+    );
   if (error) throw error;
+}
+
+// Can the viewer add this to their Want-to-do list? An outing you were on is
+// already yours — not something to plan — so the bookmark doesn't render for its
+// own people (#88).
+//
+// Two of the three signals are visible here: you logged it (`created_by`) or
+// you've ranked it (`mine`). EXPERIENCE_WITH_RANKINGS doesn't embed
+// experience_participants, so someone tagged into a shared outing who hasn't
+// ranked it yet still sees a save button — a known gap, kept because closing it
+// costs a join on every feed card.
+export function canSaveExperience(
+  exp: Pick<Experience, 'created_by'> & Pick<RankedExperience, 'mine'>,
+  myUserId: string | null,
+): boolean {
+  return !!myUserId && exp.created_by !== myUserId && !exp.mine;
 }
 
 export async function unsaveExperience(experienceId: string): Promise<void> {

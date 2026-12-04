@@ -6,6 +6,7 @@ export const qk = {
   myExperiences: ['experiences', 'me'] as const,
   myTrips: ['trips', 'me'] as const,
   myProfile: ['profile', 'me'] as const,
+  myUserId: ['user-id', 'me'] as const,
   trip: (id: string) => ['trip', id] as const,
   tripMembers: (id: string) => ['trip-members', id] as const,
   tripInvites: ['trip-invites'] as const,

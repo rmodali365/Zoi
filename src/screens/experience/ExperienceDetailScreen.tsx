@@ -16,7 +16,10 @@ import { kindIcon, kindLabel, isRankable, stopSubtitle } from '@/lib/stops';
 import { getExperience, deleteExperience } from '@/lib/experiences';
 import { leaveExperience, pooledPhotos } from '@/lib/rankings';
 import { getMyProfile } from '@/lib/me';
-import { getSavedIds, getSaveCounts, saveExperience, unsaveExperience } from '@/lib/saves';
+import { getMyUserId } from '@/lib/auth';
+import {
+  getSavedIds, getSaveCounts, saveExperience, unsaveExperience, canSaveExperience,
+} from '@/lib/saves';
 import { qk } from '@/lib/queryKeys';
 import { describeError } from '@/lib/errors';
 import { AppText } from '@/components/ui/AppText';
@@ -59,12 +62,19 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
     if (profileError) console.warn(`[ExperienceDetail] profile read failed: ${describeError(profileError)}`);
   }, [profileError]);
   const { data: savedIds = new Set<string>() } = useQuery({ queryKey: qk.savedIds, queryFn: getSavedIds });
+  // Read off the session rather than the profile row: whether the bookmark renders
+  // shouldn't hinge on a read that's allowed to fail (above).
+  const { data: myUserId = null } = useQuery({ queryKey: qk.myUserId, queryFn: getMyUserId });
 
   // "Mine" now means I have a ranking on this shared post — not that I own it.
   // Only the creator can delete the post; anyone on it can leave.
   const isMine = !!exp?.mine;
   const isCreator = !!exp && !!profile && exp.created_by === profile.id;
   const saved = !!exp && savedIds.has(exp.id);
+  // An outing you were on is already yours, so it isn't want-to-do material: no
+  // bookmark if you logged it or you've ranked it (#88). A save that already
+  // exists keeps its bookmark so it stays removable from here.
+  const canSave = !!exp && (canSaveExperience(exp, myUserId) || saved);
 
   // Author-side feedback (#59): how many people saved this to their Want-to-do.
   const { data: saveCounts = {} } = useQuery({
@@ -233,7 +243,7 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
             )}
           </View>
         ) : (
-          ranked && (
+          ranked && canSave && (
             <TouchableOpacity onPress={() => toggleSave.mutate()} hitSlop={8} activeOpacity={0.7}>
               <Ionicons
                 name={saved ? 'bookmark' : 'bookmark-outline'}
