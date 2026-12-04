@@ -81,6 +81,9 @@ LOCKED_RPCS = [
     # The places proxy's meter. Reachable as anon would mean a caller could burn
     # quota (their own or someone else's) straight from the bundled anon key.
     ('places_rate_limit', b'{"p_user":"00000000-0000-0000-0000-000000000000","p_action":"details"}'),
+    # User search. It is SECURITY DEFINER (it reads users past the column grants),
+    # so anon reaching it would hand the bundled key a directory of every profile.
+    ('search_users', b'{"q":"a"}'),
 ]
 
 # Tables with NO client path at all: RLS on with no policies AND the default

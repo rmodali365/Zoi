@@ -10,7 +10,16 @@ create table public.users (
   handle text unique not null default '',
   avatar_url text,
   phone text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  -- Length backstop on client-supplied text (#92 item 14, migration
+  -- 20261204120000_text_length_bounds). Set above the client's own maxLength
+  -- (name 50, handle 20) — this stops abuse, it isn't the product limit.
+  constraint users_text_bounds check (
+    char_length(name) <= 100
+    and char_length(handle) <= 30
+    and char_length(coalesce(avatar_url, '')) <= 2048
+    and char_length(coalesce(phone, '')) <= 32
+  )
 );
 
 alter table public.users enable row level security;
@@ -32,6 +41,33 @@ create policy "Users can insert their own profile"
 revoke select on public.users from anon, authenticated;
 grant  select (id, name, handle, avatar_url, created_at)
   on public.users to anon, authenticated;
+
+-- User search. It lives here, with `q` as a bound parameter, because the client
+-- used to interpolate the typed text into a PostgREST `or=` filter — where a comma
+-- closed the filter and let the caller append their own OR clauses, which worked as
+-- an oracle for the phone column above (#92 item 4, migration
+-- 20261204100000_search_users_function). SECURITY DEFINER with a fixed four-column
+-- result, so it cannot widen into phone or anything added later.
+create or replace function public.search_users(q text)
+returns table (id uuid, name text, handle text, avatar_url text)
+language sql stable security definer set search_path = public as $$
+  with needle as (
+    -- Backslash first, or the escapes we add next get double-escaped.
+    select btrim(q) as raw,
+           '%' || replace(replace(replace(btrim(q), '\', '\\'), '%', '\%'), '_', '\_') || '%' as pat
+  )
+  select u.id, u.name, u.handle, u.avatar_url
+  from public.users u, needle n
+  where auth.uid() is not null
+    and n.raw <> ''
+    and u.id <> auth.uid()
+    and (u.handle ilike n.pat escape '\' or u.name ilike n.pat escape '\')
+  order by (lower(u.handle) = lower(n.raw)) desc, u.handle asc
+  limit 20;
+$$;
+
+revoke execute on function public.search_users(text) from public, anon;
+grant  execute on function public.search_users(text) to authenticated;
 
 
 -- Follows (one-way, Twitter-style)
@@ -75,7 +111,14 @@ create table public.trips (
   end_date date,
   cover_photo text,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  -- See users_text_bounds above (#92 item 14).
+  constraint trips_text_bounds check (
+    char_length(title) <= 200
+    and char_length(coalesce(destination, '')) <= 200
+    and char_length(coalesce(cover_photo, '')) <= 2048
+    and char_length(coalesce(destination_location::text, '')) <= 4000
+  )
 );
 
 alter table public.trips enable row level security;
@@ -142,7 +185,21 @@ create table public.experiences (
   updated_at timestamptz not null default now(),
   -- A stay or transport stop is never ranked content — it must stay 'planned'.
   constraint experiences_kind_rankable
-    check (kind not in ('stay','transport') or status = 'planned')
+    check (kind not in ('stay','transport') or status = 'planned'),
+  -- See users_text_bounds above (#92 item 14). The array bounds use a count plus
+  -- the joined text, which caps the elements without a subquery (CHECK can't have
+  -- one); the jsonb columns get a size cap only, never a shape check.
+  constraint experiences_text_bounds check (
+    char_length(coalesce(title, '')) <= 200
+    and char_length(coalesce(note, '')) <= 2000
+    and char_length(coalesce(city_key, '')) <= 300
+    and char_length(coalesce(trip_position, '')) <= 200
+    and coalesce(array_length(tags, 1), 0) <= 10
+    and char_length(array_to_string(tags, ',')) <= 400
+    and char_length(locations::text) <= 20000
+    and char_length(coalesce(location::text, '')) <= 4000
+    and char_length(details::text) <= 4000
+  )
 );
 
 alter table public.experiences enable row level security;
@@ -219,7 +276,14 @@ create table public.experience_rankings (
   photos text[] not null default '{}',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  primary key (experience_id, user_id)
+  primary key (experience_id, user_id),
+  -- See users_text_bounds above (#92 item 14); client maxLength on a quick take is 280.
+  constraint experience_rankings_text_bounds check (
+    char_length(quick_take) <= 1000
+    and char_length(rank_key) <= 200
+    and coalesce(array_length(photos, 1), 0) <= 20
+    and char_length(array_to_string(photos, ',')) <= 20000
+  )
 );
 
 -- The ranked-list lookup (replaces experiences_user_rank).
@@ -287,10 +351,37 @@ create policy "People on an experience invite others"
     and status = 'invited'
   );
 
+-- Only the invitee answers their own invite, and the answer is all they may
+-- change. RLS cannot restrict WHICH COLUMNS an update touches, so the identity
+-- columns are pinned by the trigger below — without it, one invite row could be
+-- PATCHed onto any other experience and come out 'joined' (#92 item 7, migration
+-- 20261204110000_lock_invite_row_keys).
 create policy "Invitees answer their own invite"
-  on public.experience_participants for update
+  on public.experience_participants for update to authenticated
   using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  with check (auth.uid() = user_id and status in ('joined', 'declined'));
+
+create or replace function public.experience_participants_pin_identity()
+returns trigger
+language plpgsql
+set search_path = public as $$
+begin
+  if new.experience_id is distinct from old.experience_id
+  or new.user_id       is distinct from old.user_id
+  or new.invited_by    is distinct from old.invited_by then
+    -- 42501 = insufficient_privilege, which PostgREST surfaces as a 403.
+    raise exception 'experience_participants: experience_id, user_id and invited_by are immutable'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.experience_participants_pin_identity() from public, anon;
+
+create trigger experience_participants_pin_identity
+  before update on public.experience_participants
+  for each row execute function public.experience_participants_pin_identity();
 
 create policy "Leave, or be removed by the creator"
   on public.experience_participants for delete
@@ -446,10 +537,32 @@ create policy "Members can invite others"
     and status = 'invited'
   );
 
+-- Same shape, same reason as the participants policy above (#92 item 7).
 create policy "Invitees answer their own invite"
-  on public.trip_members for update
+  on public.trip_members for update to authenticated
   using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  with check (auth.uid() = user_id and status in ('joined', 'declined'));
+
+create or replace function public.trip_members_pin_identity()
+returns trigger
+language plpgsql
+set search_path = public as $$
+begin
+  if new.trip_id   is distinct from old.trip_id
+  or new.user_id   is distinct from old.user_id
+  or new.invited_by is distinct from old.invited_by then
+    raise exception 'trip_members: trip_id, user_id and invited_by are immutable'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.trip_members_pin_identity() from public, anon;
+
+create trigger trip_members_pin_identity
+  before update on public.trip_members
+  for each row execute function public.trip_members_pin_identity();
 
 create policy "Members leave and owners remove"
   on public.trip_members for delete
