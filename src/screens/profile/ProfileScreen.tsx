@@ -13,10 +13,9 @@ import { SuggestedUsers } from '@/components/SuggestedUsers';
 import { experienceTitle, localityLabel, sentimentEmoji } from '@/lib/experienceDisplay';
 import { getMyProfile, getMyExperiences, getMyTrips } from '@/lib/me';
 import { qk } from '@/lib/queryKeys';
-import { shareProfile } from '@/lib/share';
 import { getFollowCounts } from '@/lib/follows';
 import { updateAvatar } from '@/lib/users';
-import { signOut } from '@/lib/auth';
+import { AccountDrawer } from '@/components/AccountDrawer';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
@@ -30,6 +29,7 @@ const TRIP_CARD = 140;
 export function ProfileScreen({ navigation }: Props) {
   const queryClient = useQueryClient();
   const [uploading, setUploading] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const tripsRef = useRef<ScrollView>(null);
 
@@ -105,18 +105,6 @@ export function ProfileScreen({ navigation }: Props) {
     tabNav?.navigate('List', { screen: 'TripDetail', params: { tripId }, initial: false });
   }
 
-  function handleSignOut() {
-    Alert.alert('Sign out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out',
-        style: 'destructive',
-        // RootNavigator's onAuthStateChange switches back to Auth automatically
-        onPress: () => { signOut(); },
-      },
-    ]);
-  }
-
   if (loading) {
     return (
       <SafeAreaView style={[styles.container, styles.centered]}>
@@ -149,27 +137,16 @@ export function ProfileScreen({ navigation }: Props) {
             <AppText variant="subhead" weight="regular" color={COLORS.textMuted} style={styles.handle}>@{profile?.handle ?? 'handle'}</AppText>
           </View>
 
-          <View style={styles.headerActions}>
-            {!!profile && (
-              <TouchableOpacity
-                onPress={() => shareProfile(profile.id, profile.handle)}
-                activeOpacity={0.7}
-                hitSlop={8}
-              >
-                <Ionicons name="share-outline" size={22} color={COLORS.text} />
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              onPress={() => navigation.navigate('EditProfile')}
-              activeOpacity={0.7}
-              hitSlop={8}
-            >
-              <Ionicons name="create-outline" size={22} color={COLORS.text} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={handleSignOut} activeOpacity={0.7} hitSlop={8}>
-              <AppText variant="subhead" color={COLORS.textSecondary}>Sign out</AppText>
-            </TouchableOpacity>
-          </View>
+          {/* One entry point for everything account-level — see AccountDrawer (#90). */}
+          <TouchableOpacity
+            onPress={() => setMenuOpen(true)}
+            activeOpacity={0.7}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Account menu"
+          >
+            <Ionicons name="menu-outline" size={26} color={COLORS.text} />
+          </TouchableOpacity>
         </View>
 
         {/* Follower / following counts */}
@@ -263,6 +240,13 @@ export function ProfileScreen({ navigation }: Props) {
           )}
         </ScrollView>
       </ScrollView>
+
+      <AccountDrawer
+        visible={menuOpen}
+        profile={profile}
+        onClose={() => setMenuOpen(false)}
+        onEditProfile={() => navigation.navigate('EditProfile')}
+      />
     </SafeAreaView>
   );
 }
@@ -287,7 +271,6 @@ const styles = StyleSheet.create({
   },
   userInfo: { flex: 1 },
   handle: { marginTop: 2 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: SPACING.md },
   counts: {
     flexDirection: 'row',
     alignItems: 'center',

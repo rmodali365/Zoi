@@ -14,6 +14,10 @@ Consume **only** tokens. No domain knowledge.
 - `Chip` — selectable pill (brand tint when selected).
 - `Card` — bordered surface container.
 - `SegmentedControl` — brand-accented segmented toggle.
+- `SheetBackdrop` — scrim + edge anchor for anything inside a `<Modal transparent>`.
+  `anchor="bottom"` (default) is a bottom sheet and avoids the keyboard; `anchor="right"`
+  is a full-height side drawer. Pass `onPressScrim` for tap-to-dismiss and `tintOpacity`
+  to fade the scrim in step with a panel's own animation.
 
 ## 3. Domain components — `src/components/`
 Composed from primitives; know about app entities.
@@ -21,6 +25,10 @@ Composed from primitives; know about app entities.
 - `ExperienceRow` — compact ranked/list row (My List / Profile / Trip detail).
 - `TripCard` — trips-strip card.
 - `UserRow` — user list row with optional follow toggle (Find People / follow lists).
+- `AccountDrawer` — the profile's right-edge account menu (edit / share / privacy /
+  support / sign out). A `<Modal transparent>` over `SheetBackdrop anchor="right"` with an
+  animated `translateX` panel — **not** `@react-navigation/drawer` (that needs
+  react-native-reanimated, which isn't a dependency).
 
 ## Brand color
 `COLORS.brand` is used **selectively** — primary CTAs, active toggles, follow buttons,
