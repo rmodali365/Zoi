@@ -25,3 +25,21 @@ export async function shareProfile(userId: string, handle: string | null | undef
     // User dismissed the sheet or sharing failed — nothing to do.
   }
 }
+
+// Account-level pages on zoisocial.com, linked from the profile account drawer (#90).
+// Both are App Store review gates (a reviewer has to be able to find the privacy policy
+// and a support contact), so they sit next to the other zoisocial.com URLs rather than
+// being inlined in a screen.
+export const PRIVACY_URL = 'https://zoisocial.com/privacy';
+export const SUPPORT_URL = 'https://zoisocial.com/support';
+
+// Open an external page in the system browser. Returns false if the OS refused the
+// URL, so the caller can say so instead of the tap silently doing nothing.
+export async function openWebPage(url: string): Promise<boolean> {
+  try {
+    await Linking.openURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
