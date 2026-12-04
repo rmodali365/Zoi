@@ -301,4 +301,8 @@ separately; just don't leave the promotion half-done.
 - **Universal links**: the `link` Edge Function's domain config has to match prod.
 - **Storage**: both buckets (`experience-photos`, `avatars`) exist on prod with per-user
   folder RLS — verified, nothing to do.
-- Drop `experiences_backup_20260813` from both databases once the refactor has shipped.
+- ~~Drop `experiences_backup_20260813` from both databases once the refactor has
+  shipped.~~ Done in `20261203000000_lock_down_public_reads` — it had RLS off and was
+  world-readable to anon (issue #92 item 2). The JSON snapshot
+  (`prod-backup-20260813.sql.json`) remains the rollback net for that cutover; take a
+  fresh `scripts/backup-supabase.py prod` before promoting that migration.

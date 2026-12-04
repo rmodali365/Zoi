@@ -30,7 +30,6 @@ export interface User {
   name: string;
   handle: string;
   avatar_url: string | null;
-  phone: string | null;
   created_at: string;
 }
 

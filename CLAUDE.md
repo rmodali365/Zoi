@@ -327,6 +327,14 @@ was deep-navigated into (AddExperience can be the stack root).
 - **RLS:** writes are owner-only everywhere. Reads: profiles/experiences/trips/follows are
   readable by any **authenticated** user (public taste profiles — migration
   `20260608220000_public_profiles`); `saves` are private to their owner.
+  **RLS cannot hide a column**, and it only binds the roles a policy names — `using (true)`
+  includes `anon`, which is a credential that ships in the app bundle. `users.phone` is
+  therefore closed with **column grants** instead (migration
+  `20261203000000_lock_down_public_reads`), and note that a bare
+  `revoke select (phone) …` is a documented no-op while a table-level grant exists: the
+  table grant has to go first, then re-grant the readable columns. Consequence for queries:
+  **never `select('*')` on `users`** — `*` expands to `phone` and 42501s. Use
+  `USER_COLUMNS` from `lib/users.ts`.
 
 ## Database workflow (IMPORTANT)
 
