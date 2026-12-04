@@ -12,8 +12,10 @@ import { shareProfile } from '@/lib/share';
 import { getFollowCounts, getFollowingIds, followUser, unfollowUser } from '@/lib/follows';
 import { queryClient } from '@/lib/queryClient';
 import { qk } from '@/lib/queryKeys';
+import { describeError, readFailureMessage } from '@/lib/errors';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
+import { ErrorState } from '@/components/ui/ErrorState';
 import { FollowButton } from '@/components/ui/FollowButton';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
@@ -32,12 +34,16 @@ export function UserProfileScreen() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [counts, setCounts] = useState({ followers: 0, following: 0 });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [myId, setMyId] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
   const [followPending, setFollowPending] = useState(false);
 
+  const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setLoadError(null);
     Promise.all([getUserProfile(userId), getFollowCounts(userId), getMyUserId(), getFollowingIds()])
       .then(([data, followCounts, me, followingIds]) => {
         if (!active) return;
@@ -48,10 +54,15 @@ export function UserProfileScreen() {
         setMyId(me);
         setFollowing(followingIds.has(userId));
       })
-      .catch(() => {})
+      .catch((err) => {
+        // Was an empty catch, which rendered a failed load as "User / @handle"
+        // with no experiences — a backend error dressed up as an empty profile.
+        console.warn(`[UserProfile] load failed: ${describeError(err)}`);
+        if (active) setLoadError(err);
+      })
       .finally(() => active && setLoading(false));
     return () => { active = false; };
-  }, [userId]);
+  }, [userId, reloadKey]);
 
   async function toggleFollow() {
     const wasFollowing = following;
@@ -76,6 +87,25 @@ export function UserProfileScreen() {
     return (
       <SafeAreaView style={[styles.container, styles.centered]}>
         <ActivityIndicator color={COLORS.text} />
+      </SafeAreaView>
+    );
+  }
+
+  // Keep Back reachable — this is where the shared deep link lands, so the error
+  // screen can't be a dead end. Share is dropped: there's no handle to share yet.
+  if (loadError) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.topBar}>
+          <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={8}>
+            <AppText variant="body" weight="medium" color={COLORS.accent}>‹ Back</AppText>
+          </TouchableOpacity>
+        </View>
+        <ErrorState
+          title="Couldn't load this profile"
+          message={readFailureMessage(loadError)}
+          onRetry={() => setReloadKey((k) => k + 1)}
+        />
       </SafeAreaView>
     );
   }

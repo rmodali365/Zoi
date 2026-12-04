@@ -12,7 +12,9 @@ import { cleanHandle, updateProfile, updateAvatar } from '@/lib/users';
 import { haptics } from '@/lib/haptics';
 import { getMyProfile } from '@/lib/me';
 import { qk } from '@/lib/queryKeys';
+import { describeError, readFailureMessage } from '@/lib/errors';
 import { AppText } from '@/components/ui/AppText';
+import { ErrorState } from '@/components/ui/ErrorState';
 import { FormScrollView } from '@/components/ui/FormScrollView';
 import { Avatar } from '@/components/ui/Avatar';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
@@ -23,7 +25,7 @@ type Props = {
 
 export function EditProfileScreen({ navigation }: Props) {
   const queryClient = useQueryClient();
-  const { data: profile, isLoading } = useQuery({ queryKey: qk.myProfile, queryFn: getMyProfile });
+  const { data: profile, isLoading, error, refetch } = useQuery({ queryKey: qk.myProfile, queryFn: getMyProfile });
 
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
@@ -32,6 +34,10 @@ export function EditProfileScreen({ navigation }: Props) {
   const [uploading, setUploading] = useState(false);
   // Seed the form once from the cached profile (don't clobber in-progress edits on refetch).
   const seeded = useRef(false);
+
+  useEffect(() => {
+    if (error) console.warn(`[EditProfile] profile read failed: ${describeError(error)}`);
+  }, [error]);
 
   useEffect(() => {
     if (profile && !seeded.current) {
@@ -85,6 +91,27 @@ export function EditProfileScreen({ navigation }: Props) {
     return (
       <SafeAreaView style={[styles.container, styles.centered]}>
         <ActivityIndicator color={COLORS.text} />
+      </SafeAreaView>
+    );
+  }
+
+  // Without the profile there's no user id, so Save is a no-op — the form would
+  // sit there empty and swallow taps. Say what happened instead.
+  if (error && !profile) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.topBar}>
+          <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={8}>
+            <AppText variant="body" color={COLORS.textSecondary}>Cancel</AppText>
+          </TouchableOpacity>
+          <AppText variant="body" weight="semibold">Edit profile</AppText>
+          <View style={styles.topBarSpacer} />
+        </View>
+        <ErrorState
+          title="Couldn't load your profile"
+          message={readFailureMessage(error)}
+          onRetry={() => { refetch(); }}
+        />
       </SafeAreaView>
     );
   }
@@ -163,6 +190,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.xl, paddingVertical: SPACING.md,
     borderBottomWidth: 1, borderBottomColor: COLORS.border,
   },
+  // Balances Cancel so the title stays centred when Save is absent.
+  topBarSpacer: { width: 44 },
   content: { padding: SPACING.xl, gap: SPACING.lg },
   avatarWrap: { alignItems: 'center', gap: SPACING.sm, marginBottom: SPACING.sm },
   cameraBadge: {

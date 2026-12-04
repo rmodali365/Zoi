@@ -67,12 +67,19 @@ export type UserProfileData = {
 //
 // Their list is their RANKINGS — a shared experience appears in both people's
 // lists at each of their own positions, which is the point of the split.
+//
+// Throws when either read fails. `profile: null` / `trips: []` are real states
+// (a deleted account, someone with no trips), so swallowing the errors into them
+// drew the placeholder header over a backend failure — see getMyProfile in
+// lib/me.ts for the incident this follows up on.
 export async function getUserProfile(userId: string): Promise<UserProfileData> {
-  const [{ data: prof }, experiences, { data: tr }] = await Promise.all([
+  const [{ data: prof, error: profileError }, experiences, { data: tr, error: tripsError }] = await Promise.all([
     supabase.from('users').select(USER_COLUMNS).eq('id', userId).maybeSingle(),
     getRankedList(userId, await getMyUserId()),
     supabase.from('trips').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
   ]);
+  if (profileError) throw profileError;
+  if (tripsError) throw tripsError;
   return {
     profile: (prof as User) ?? null,
     experiences,

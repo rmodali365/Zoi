@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Alert,
   Image, ActivityIndicator, RefreshControl,
@@ -15,9 +15,11 @@ import { getMyProfile, getMyExperiences, getMyTrips } from '@/lib/me';
 import { qk } from '@/lib/queryKeys';
 import { getFollowCounts } from '@/lib/follows';
 import { updateAvatar } from '@/lib/users';
+import { describeError, readFailureMessage } from '@/lib/errors';
 import { AccountDrawer } from '@/components/AccountDrawer';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
+import { ErrorState } from '@/components/ui/ErrorState';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
 type Props = {
@@ -42,7 +44,7 @@ export function ProfileScreen({ navigation }: Props) {
     }, []),
   );
 
-  const { data: profile = null, isLoading: l1, refetch: rp } = useQuery({
+  const { data: profile = null, isLoading: l1, refetch: rp, error: profileError } = useQuery({
     queryKey: qk.myProfile,
     queryFn: getMyProfile,
   });
@@ -61,6 +63,12 @@ export function ProfileScreen({ navigation }: Props) {
     queryFn: () => getFollowCounts(myId as string),
     enabled: !!myId,
   });
+
+  // The cause only exists in the rejection, so get it into the log; the screen
+  // itself can only say "couldn't load".
+  useEffect(() => {
+    if (profileError) console.warn(`[Profile] profile read failed: ${describeError(profileError)}`);
+  }, [profileError]);
 
   const loading = l1 && l2 && l3;
   // Pull-to-refresh spinner: driven ONLY by an explicit pull. Binding it to React
@@ -109,6 +117,23 @@ export function ProfileScreen({ navigation }: Props) {
     return (
       <SafeAreaView style={[styles.container, styles.centered]}>
         <ActivityIndicator color={COLORS.text} />
+      </SafeAreaView>
+    );
+  }
+
+  // Say so instead of drawing the header over nothing. Everything below reads
+  // `profile?.name ?? 'Your Name'`, so a failed read used to be indistinguishable
+  // from a fresh account — which is how a DB permission error got mistaken for a
+  // UI regression. A cached profile still wins: a failed background refetch
+  // shouldn't blank a screen that has something true to show.
+  if (profileError && !profile) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ErrorState
+          title="Couldn't load your profile"
+          message={readFailureMessage(profileError)}
+          onRetry={() => { rp(); }}
+        />
       </SafeAreaView>
     );
   }

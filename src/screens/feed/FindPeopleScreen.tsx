@@ -12,6 +12,7 @@ import { getMyProfile } from '@/lib/me';
 import { shareProfile } from '@/lib/share';
 import { queryClient } from '@/lib/queryClient';
 import { qk } from '@/lib/queryKeys';
+import { describeError, readFailureMessage } from '@/lib/errors';
 import { AppText } from '@/components/ui/AppText';
 import { UserRow } from '@/components/UserRow';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
@@ -77,10 +78,17 @@ export function FindPeopleScreen({ navigation }: Props) {
     }
   }
 
-  // Invite = share your own profile link via the native share sheet.
+  // Invite = share your own profile link via the native share sheet. getMyProfile
+  // now throws on a failed read, and an uncaught rejection in a press handler
+  // would just do nothing visible — so report it.
   async function invite() {
-    const me = await getMyProfile();
-    if (me) await shareProfile(me.id, me.handle);
+    try {
+      const me = await getMyProfile();
+      if (me) await shareProfile(me.id, me.handle);
+    } catch (err) {
+      console.warn(`[FindPeople] profile read failed: ${describeError(err)}`);
+      Alert.alert('Could not share your profile', readFailureMessage(err));
+    }
   }
 
   async function toggleFollow(id: string) {
