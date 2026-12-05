@@ -1556,3 +1556,10 @@ $$;
 
 revoke execute on function public.blocked_profiles() from public, anon;
 grant  execute on function public.blocked_profiles() to authenticated;
+
+-- Defence in depth (20261205210000): RLS already scopes these to their owner, but the
+-- default anon SELECT grant is revoked as well, so a future permissive policy cannot
+-- turn "who blocked whom" / "who reported whom" into a public endpoint — the exact
+-- failure mode #92 item 1 found on users.
+revoke select on public.blocks  from anon;
+revoke select on public.reports from anon;
