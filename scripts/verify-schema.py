@@ -146,6 +146,11 @@ SESSION_ONLY_READS = [
     ('experiences', 'id,title'),
     ('trips', 'id,title'),
     ('experience_rankings', 'experience_id,rank_key'),
+    # Who a person is hiding from, and who they reported. RLS scopes both to their
+    # owner, but the anon SELECT grant is revoked too (20261205210000) so a future
+    # permissive policy can't turn either into a disclosure the way users.phone was.
+    ('blocks', 'blocker_id,blocked_id'),
+    ('reports', 'id,reason'),
 ]
 
 # Buckets whose `select` policy also authorizes the storage LIST api — anon
