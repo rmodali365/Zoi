@@ -23,6 +23,34 @@ building, not after.
 
 ## Status: prod migrated 2026-08-13 ✅
 
+> **Update 2026-12-04:** prod is now current through
+> **`20261205100000_scope_user_directory_to_authenticated`** — the whole #92 security
+> promotion (all seven migrations the "Pending promotion" section used to list) went over
+> in one `supabase db push`, in filename order, with no ledger repair needed: prod's ledger
+> was clean and its pending set matched the doc exactly. Backup first:
+> `prod-backup-20261204.json` (117 rows). `verify-schema.py prod` passes every check,
+> including the three that could not pass before (`anon cannot select users.phone_hash`,
+> `users`/`follows` denied to anon). Row counts were identical before and after
+> (9 users / 16 follows / 28 experiences / 26 rankings / 3 trips / 2 saves).
+>
+> Also done in the same sitting, because none of it rides along with a migration:
+> `contacts_hash_pepper` created in prod's Vault (generated with `gen_random_bytes(32)`
+> server-side, so it never passed through a shell; confirmed to produce different hashes
+> from dev's for the same input) and `backfill_phone_hashes()` → **3 rows**, which is all
+> three users that have a phone. `places` (v9) and `match-contacts` (v6) redeployed, the
+> migration before the function as this doc requires. pg_cron enabled and
+> `nightly-maintenance` scheduled at `23 4 * * *`.
+>
+> Two things worth knowing next time. **Prod's first `nightly_maintenance()` run will
+> delete all 19 notifications** — every one predates the 90-day window (2026-08-11 to
+> 08-13, the cutover's test data). That is the documented intent and they are in the
+> backup, but it is a real delete. And **dev's ledger carries two versions with no file on
+> `main`** — `20261204010000_account_deletion` and `20261205200000_blocks_and_reports`,
+> from unmerged branches. They were deliberately *not* promoted; the only dev/prod schema
+> gap is now exactly their objects (`blocks`, `reports`, `blocked_profiles`, `is_blocked`,
+> `on_block_created`, `transfer_account_content`) plus the `delete-account` function.
+> Nothing on `main` is missing from prod.
+
 > **Update 2026-09-25:** prod is now current through **`20260815000000_stop_kinds_and_city_keys`**
 > (#72 stop kinds + city grouping) and `places` was redeployed again — it had drifted back
 > to two versions behind, exactly as this doc predicted would keep happening without a CI
@@ -343,28 +371,19 @@ separately; just don't leave the promotion half-done.
 
 ## Pending promotion to prod
 
-Prod's ledger stops at `20261204000000_places_rate_limit_and_cache`. Everything after it
-is dev-only, so these all travel together in the next promotion:
+**Nothing pending.** Prod is current with every migration on `main` as of 2026-12-04 — see
+the status note at the top of this file for what that promotion involved. `supabase
+migration list --linked` against prod reports 24 applied, 0 pending.
 
-- `20261204100000_search_users_function`, `20261204110000_lock_invite_row_keys` and
-  `20261204120000_text_length_bounds` (#92 items 4, 7, 14).
-- `20261205100000_scope_user_directory_to_authenticated` (#92 items 1 + 16) is applied to
-  **dev only**. Until it lands on prod, `scripts/verify-schema.py prod` fails on two
-  checks — `users.Users can read all profiles` is `using (true)` for an unnamed role, and
-  the anon probe reads real names and handles straight out of prod. That is the finding,
-  not a flaky check. Take a backup first (`python3 scripts/backup-supabase.py prod`), push,
-  then re-run the verifier; it is non-breaking for installed builds, which only ever read
-  `users` with a session.
-- `20261205000000_contacts_phone_hash_and_rate_limit`, `20261205001000_notification_flood_cap`
-  and `20261205002000_storage_upload_limits` (#92 items 8, 9, 10). Three things to get
-  right here, in this order:
-  1. The pepper is a per-environment Vault secret — see
-     [The contacts hash pepper](#the-contacts-hash-pepper). Without it, contact matching
-     is a 500 (loudly, on purpose).
-  2. `supabase functions deploy match-contacts` goes **after** the migration, never
-     before: the new function calls `contacts_rate_limit` and `match_contact_hashes`.
-  3. The nightly job's first run **deletes notifications older than 90 days**. That is the
-     intent, but it is not a no-op on a database with history.
+Two deliberate exclusions, so a future session doesn't "fix" them by pushing:
+
+- `20261204010000_account_deletion` and `20261205200000_blocks_and_reports` are in **dev's
+  ledger only** and have **no file on `main`**. They belong to unmerged branches. They
+  promote when those branches merge, not before.
+- The remaining #92 work is not in this repo at all: the **GCP console** restriction on the
+  Google Places key (API restrictions, daily quota, billing budget alert) is the
+  complementary half of item 3 and has to be done in the Cloud console, and the React
+  Navigation v6 → v7 major is a separate app-side follow-up.
 
 ## Also needed before real users (#70)
 
