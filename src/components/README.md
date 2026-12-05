@@ -17,6 +17,9 @@ Consume **only** tokens. No domain knowledge.
   screen's normal content when a read fails. It exists so a failure can't be mistaken for an
   empty state: falling back to placeholder content makes a backend error look like a UI bug.
 - `SegmentedControl` — brand-accented segmented toggle.
+- `StepDots` — progress indicator for a multi-step flow (onboarding). `step` (1-based) and
+  `total` are passed per screen; the onboarding flow's numbers live in
+  `src/screens/auth/steps.ts` so adding a step can't leave six screens disagreeing.
 - `ZoiMark` — the brand mark (SVG). `size`, plus `color` and `centerColor`, because the
   mark sits on three grounds: the cream background, a white card, and the dark Log
   button. `centerColor` should match whatever is behind it, so the hole at the centre

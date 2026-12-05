@@ -44,18 +44,17 @@ function projectId(): string | undefined {
   );
 }
 
-// Ask for permission and register this device against the signed-in user.
-// Safe to call on every launch: the token is stable per install, so this is an
-// upsert, and re-registering after a reinstall moves the row to the new token.
+// Register this device against the signed-in user. `ask` decides whether a
+// missing permission triggers the system dialog — see the two exported wrappers.
 //
 // Returns the token when registration succeeded, or null with a reason — the
 // caller can stay quiet (a declined permission is a valid answer, not an error).
-export async function registerForPush(): Promise<string | null> {
+async function register(ask: boolean): Promise<string | null> {
   if (!Device.isDevice) return null; // Simulator can't receive remote pushes
 
   const existing = await Notifications.getPermissionsAsync();
   let granted = existing.granted;
-  if (!granted && existing.canAskAgain) {
+  if (!granted && ask && existing.canAskAgain) {
     const asked = await Notifications.requestPermissionsAsync();
     granted = asked.granted;
   }
@@ -82,6 +81,24 @@ export async function registerForPush(): Promise<string | null> {
   );
   if (error) throw error;
   return token;
+}
+
+// Ask for the permission, then register. This shows the iOS system dialog, which
+// can only be shown ONCE per install (a decline sets canAskAgain false and the
+// only recovery is Settings) — so it is called from exactly one place: an
+// explicit "Turn on notifications" tap on NotificationPermissionScreen, the
+// pre-permission step at the end of onboarding (#109). Don't call it on launch.
+export async function registerForPush(): Promise<string | null> {
+  return register(true);
+}
+
+// Register only if the permission is ALREADY granted; never prompts. This is the
+// one that runs on every launch, because the token still has to be kept current:
+// it's stable per install but rotates on reinstall, and signing in on a second
+// device needs its own row. Someone who has never been asked, or who declined,
+// gets nothing and sees no dialog.
+export async function registerPushIfGranted(): Promise<string | null> {
+  return register(false);
 }
 
 // Drop this device's token on sign-out, so the next person to use the phone
