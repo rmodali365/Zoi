@@ -267,11 +267,57 @@ promotion that forgets them fails silently rather than loudly:
 | `PUSH_SECRET` | function secret | `push`; must match the Vault value below |
 | `push_endpoint` | Vault | `https://<ref>.supabase.co/functions/v1/push` — differs per env |
 | `push_secret` | Vault | same random string as `PUSH_SECRET` |
+| `contacts_hash_pepper` | Vault | `match-contacts`; see below — must differ per env |
 
 Push is designed to fail closed: `push_config()` returns nulls until both Vault secrets
 exist and the trigger no-ops, so an unconfigured environment has push disabled rather
 than erroring on every notification. Convenient, but it means **a missing secret looks
 exactly like "nobody has notifications on"** — check `push_config()` after promoting.
+
+### The contacts hash pepper
+
+`users.phone_hash` is `HMAC(pepper, sha256(normalized phone))` — the indexed column
+contact matching probes (#92 item 8, migration `20261205000000`). The pepper is a
+credential, so migrations can't carry it. Per project, **after** pushing that migration:
+
+```sql
+select vault.create_secret('<32+ random bytes>', 'contacts_hash_pepper');
+select public.backfill_phone_hashes();   -- returns the number of rows hashed
+```
+
+The migration backfills by itself if the secret already exists, and raises a warning if
+it doesn't — so the order above is the safe one either way. Unlike push, this does **not**
+fail silently: `match_contact_hashes` raises when the pepper is missing, which surfaces as
+a 500 from the Edge Function. That's deliberate; the alternative is telling every user
+that none of their friends are on Zoi.
+
+Rotating it invalidates every stored hash, so rotate and backfill in the same sitting:
+
+```sql
+select vault.update_secret(
+  (select id from vault.secrets where name = 'contacts_hash_pepper'), '<new>');
+select public.backfill_phone_hashes();
+```
+
+Deploy order matters when promoting: the **migration first, then the function**. The new
+`match-contacts` calls `contacts_rate_limit` and `match_contact_hashes`, so a function
+deployed ahead of its migration 500s on every contact scan.
+
+### Nightly maintenance
+
+`20261205001000` adds `public.nightly_maintenance()` (90-day notification retention, plus
+sweeping stale rate-limit windows and expired place-details cache rows) and schedules it
+with pg_cron at 04:23 UTC. Enabling the extension is guarded — if it fails, the migration
+warns and the function is still there to be called by hand or from any scheduler. Check
+which happened:
+
+```sql
+select jobname, schedule, command from cron.job;
+```
+
+Note that the first run **deletes notifications older than 90 days**, which on a database
+with history is not a no-op. That is the intent, but take the backup first (you should
+anyway).
 
 ### Rotating the push secret
 
@@ -309,10 +355,31 @@ is dev-only, so these all travel together in the next promotion:
   not a flaky check. Take a backup first (`python3 scripts/backup-supabase.py prod`), push,
   then re-run the verifier; it is non-breaking for installed builds, which only ever read
   `users` with a session.
+- `20261205000000_contacts_phone_hash_and_rate_limit`, `20261205001000_notification_flood_cap`
+  and `20261205002000_storage_upload_limits` (#92 items 8, 9, 10). Three things to get
+  right here, in this order:
+  1. The pepper is a per-environment Vault secret — see
+     [The contacts hash pepper](#the-contacts-hash-pepper). Without it, contact matching
+     is a 500 (loudly, on purpose).
+  2. `supabase functions deploy match-contacts` goes **after** the migration, never
+     before: the new function calls `contacts_rate_limit` and `match_contact_hashes`.
+  3. The nightly job's first run **deletes notifications older than 90 days**. That is the
+     intent, but it is not a no-op on a database with history.
 
 ## Also needed before real users (#70)
 
-- **SMS**: prod still uses Supabase test OTPs. Outside users need Twilio.
+- **SMS**: prod still uses Supabase test OTPs. Outside users need Twilio — and before
+  that switch is flipped, two **dashboard** settings (Authentication → Rate Limits /
+  Attack Protection) have to be turned on, because neither is in this repo and both are
+  what actually stops a paid-SMS flood:
+  - **CAPTCHA** (hCaptcha or Turnstile). Currently `security_captcha_enabled = false` on
+    both projects. Without it, `signInWithOtp` is an open endpoint that spends money per
+    call; the 45-second resend cooldown in `PhoneAuthScreen` is a UX guard that no script
+    will ever load (#92 item 9).
+  - **SMS rate limits**: `rate_limit_sms_sent` (30/hour) and `sms_max_frequency` (5s)
+    are at their defaults. They cap the bill per hour; CAPTCHA is what stops the attempts.
+  Read the current values with
+  `GET /v1/projects/<ref>/config/auth` on the Management API.
 - **Universal links**: served by the `zoisocial.com` Cloudflare Worker (`cloudflare/`),
   which is domain-level and so environment-independent — nothing per-project to
   promote. The `link` Edge Function it replaced was deleted from both projects

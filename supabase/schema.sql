@@ -18,6 +18,10 @@ create table public.users (
   handle text unique not null default '',
   avatar_url text,
   phone text,
+  -- HMAC(pepper, sha256(normalized phone)), maintained by users_phone_hash below
+  -- (#92 item 8). The index on it is what makes contact matching a lookup instead
+  -- of a scan of every registered phone.
+  phone_hash text,
   created_at timestamptz not null default now(),
   -- Length backstop on client-supplied text (#92 item 14, migration
   -- 20261204120000_text_length_bounds). Set above the client's own maxLength
@@ -29,6 +33,8 @@ create table public.users (
     and char_length(coalesce(phone, '')) <= 32
   )
 );
+
+create index users_phone_hash on public.users (phone_hash);
 
 alter table public.users enable row level security;
 
@@ -50,7 +56,9 @@ create policy "Users can insert their own profile"
 -- column-level `revoke select (phone)` is a no-op while a table-level grant exists —
 -- so the table grant is dropped and the public columns re-granted (see migration
 -- 20261203000000_lock_down_public_reads). service_role keeps the table grant, which
--- is how `match-contacts` still hashes phones. Inserts/updates are unaffected.
+-- is how `match-contacts` used to hash phones — it no longer reads them at all, see
+-- match_contact_hashes below. phone_hash is closed the same way: by never being
+-- granted. Inserts/updates are unaffected (sign-up writes phone).
 revoke select on public.users from anon, authenticated;
 grant  select (id, name, handle, avatar_url, created_at)
   on public.users to authenticated;
@@ -825,6 +833,14 @@ begin
     return new; -- push not configured in this environment
   end if;
 
+  -- Flood cap (#92 item 9). push_allowed is in the API metering section below,
+  -- since it is the same fixed-window counter the other limiters use. The row is
+  -- already written at this point: the cap drops the buzz, never the record, so
+  -- Activity stays complete.
+  if not public.push_allowed(new.actor_id, new.user_id) then
+    return new;
+  end if;
+
   -- pg_net queues the request and returns immediately. The function is handed only
   -- a row id and re-reads everything with the service role, so neither the copy nor
   -- the recipient can be forged by whoever triggered the write.
@@ -848,21 +864,25 @@ create trigger notifications_push
 
 
 -- ---------------------------------------------------------------------------
--- Places proxy metering (#92 item 3) — see
--- 20261204000000_places_rate_limit_and_cache.sql
+-- API metering (#92 items 3, 8, 9) — see
+-- 20261204000000_places_rate_limit_and_cache.sql,
+-- 20261205000000_contacts_phone_hash_and_rate_limit.sql and
+-- 20261205001000_notification_flood_cap.sql
 --
--- `verify_jwt = true` on the places Edge Function only proves the bearer token is
--- SIGNED, and the anon key is itself a signed JWT that ships in the app bundle. The
--- function now derives a real user with auth.getUser(); these two tables are the
--- server-side meter behind it. Neither is client-facing: RLS on with NO policies,
--- and the default anon/authenticated grants revoked, so the only path in is the
--- service role (which bypasses RLS) and the definer function below.
+-- `verify_jwt = true` on an Edge Function only proves the bearer token is SIGNED,
+-- and the anon key is itself a signed JWT that ships in the app bundle. Functions
+-- that cost money (the Google Places proxy) or answer questions about other people
+-- (contact matching) therefore derive a real user AND meter them. These tables are
+-- that meter. Neither is client-facing: RLS on with NO policies, and the default
+-- anon/authenticated grants revoked, so the only path in is the service role
+-- (which bypasses RLS) and the definer functions below.
 -- ---------------------------------------------------------------------------
 
--- Per-user fixed-window call counters. Keyed on auth.users, not public.users: an
--- authenticated user has no profile row until SetupProfile writes one, and a
--- public.users FK would make the limiter fail closed mid-signup.
-create table public.places_usage (
+-- Per-user fixed-window counters, shared by every limiter (places, contacts,
+-- push). Keyed on auth.users, not public.users: an authenticated user has no
+-- profile row until SetupProfile writes one, and a public.users FK would make the
+-- limiter fail closed mid-signup.
+create table public.api_usage (
   user_id      uuid        not null references auth.users(id) on delete cascade,
   bucket       text        not null,
   window_start timestamptz not null,
@@ -870,28 +890,74 @@ create table public.places_usage (
   primary key (user_id, bucket, window_start)
 );
 
-alter table public.places_usage enable row level security;
-revoke all on public.places_usage from anon, authenticated;
+alter table public.api_usage enable row level security;
+revoke all on public.api_usage from anon, authenticated;
 
--- Atomic check-and-increment (the `on conflict do update ... returning` is what
--- stops two concurrent calls both reading an under-limit count). Caps are generous
--- for a debounced autocomplete UI and much tighter for `details`, which is the
--- ~$17/1k billed one. Returns {allowed} or {allowed:false, retry_after, bucket}.
-create or replace function public.places_rate_limit(p_user uuid, p_action text)
+-- Atomic check-and-increment of one bucket (the `on conflict do update ...
+-- returning` is what stops two concurrent calls both reading an under-limit
+-- count). p_weight is the unit of the cap: 1 counts requests, N counts the items
+-- in a request. Returns {allowed} or {allowed:false, retry_after, bucket}.
+create or replace function public.rate_limit_hit(
+  p_user           uuid,
+  p_bucket         text,
+  p_window_seconds integer,
+  p_max_calls      integer,
+  p_weight         integer default 1
+)
 returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
+language plpgsql security definer set search_path = public as $$
 declare
-  lim      record;
   v_window timestamptz;
   v_count  integer;
+begin
+  v_window := to_timestamp(
+    floor(extract(epoch from now()) / p_window_seconds) * p_window_seconds
+  );
+
+  insert into public.api_usage as u (user_id, bucket, window_start, call_count)
+  values (p_user, p_bucket, v_window, greatest(1, p_weight))
+  on conflict (user_id, bucket, window_start)
+    do update set call_count = u.call_count + greatest(1, p_weight)
+  returning u.call_count into v_count;
+
+  if v_count <= greatest(1, p_weight) then
+    delete from public.api_usage
+     where user_id = p_user and bucket = p_bucket and window_start < v_window;
+  end if;
+
+  if v_count > p_max_calls then
+    return jsonb_build_object(
+      'allowed', false,
+      'bucket', p_bucket,
+      'retry_after', greatest(1, ceil(extract(
+        epoch from (v_window + make_interval(secs => p_window_seconds)) - now()
+      ))::int)
+    );
+  end if;
+
+  return jsonb_build_object('allowed', true);
+end;
+$$;
+
+-- EXECUTE is granted to PUBLIC on creation and anon inherits through PUBLIC, so
+-- `revoke from anon` alone is a no-op. Anything in `public` is also an RPC
+-- endpoint — and this one takes its caps as arguments, so a reachable version
+-- would let a caller pick their own limit.
+revoke execute on function public.rate_limit_hit(uuid, text, integer, integer, integer)
+  from public, anon, authenticated;
+
+-- Places proxy caps: generous for a debounced autocomplete UI, much tighter for
+-- `details`, which is the ~$17/1k billed one.
+create or replace function public.places_rate_limit(p_user uuid, p_action text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  lim    record;
+  result jsonb;
 begin
   for lim in
     select *
       from (values
-        -- action,          bucket,             window_seconds, max_calls
         ('autocomplete', 'autocomplete:1m',   60,    90),
         ('autocomplete', 'autocomplete:1h', 3600,  1200),
         ('details',      'details:1m',        60,    20),
@@ -899,29 +965,9 @@ begin
       ) as caps(action, bucket, window_seconds, max_calls)
      where caps.action = p_action
   loop
-    v_window := to_timestamp(
-      floor(extract(epoch from now()) / lim.window_seconds) * lim.window_seconds
-    );
-
-    insert into public.places_usage as u (user_id, bucket, window_start, call_count)
-    values (p_user, lim.bucket, v_window, 1)
-    on conflict (user_id, bucket, window_start)
-      do update set call_count = u.call_count + 1
-    returning u.call_count into v_count;
-
-    if v_count = 1 then
-      delete from public.places_usage
-       where user_id = p_user and bucket = lim.bucket and window_start < v_window;
-    end if;
-
-    if v_count > lim.max_calls then
-      return jsonb_build_object(
-        'allowed', false,
-        'bucket', lim.bucket,
-        'retry_after', greatest(1, ceil(extract(
-          epoch from (v_window + make_interval(secs => lim.window_seconds)) - now()
-        ))::int)
-      );
+    result := public.rate_limit_hit(p_user, lim.bucket, lim.window_seconds, lim.max_calls);
+    if (result->>'allowed')::boolean is false then
+      return result;
     end if;
   end loop;
 
@@ -929,10 +975,63 @@ begin
 end;
 $$;
 
--- EXECUTE is granted to PUBLIC on creation and anon inherits through PUBLIC, so
--- `revoke from anon` alone is a no-op. Anything in `public` is also an RPC endpoint.
 revoke execute on function public.places_rate_limit(uuid, text) from public, anon, authenticated;
 grant  execute on function public.places_rate_limit(uuid, text) to service_role;
+
+-- Contact matching, metered in HASHES so splitting a scan across many requests
+-- buys nothing. 30k/day is generous for an address book and negligible against a
+-- ~10^10 phone keyspace.
+create or replace function public.contacts_rate_limit(p_user uuid, p_hashes integer)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  lim    record;
+  result jsonb;
+begin
+  for lim in
+    select *
+      from (values
+        ('contacts:calls:1m',          60,            20,    1),
+        ('contacts:hashes:1h',       3600,         10000,    greatest(1, coalesce(p_hashes, 1))),
+        ('contacts:hashes:24h',     86400,         30000,    greatest(1, coalesce(p_hashes, 1)))
+      ) as caps(bucket, window_seconds, max_calls, weight)
+  loop
+    result := public.rate_limit_hit(p_user, lim.bucket, lim.window_seconds, lim.max_calls, lim.weight);
+    if (result->>'allowed')::boolean is false then
+      return result;
+    end if;
+  end loop;
+
+  return jsonb_build_object('allowed', true);
+end;
+$$;
+
+revoke execute on function public.contacts_rate_limit(uuid, integer) from public, anon, authenticated;
+grant  execute on function public.contacts_rate_limit(uuid, integer) to service_role;
+
+-- The notification flood cap, called from push_on_notification above. Two buckets,
+-- because they stop different attacks: one account buzzing one person (the partial
+-- unique indexes on notifications absorb churn, but N trips inviting the same
+-- victim is N distinct rows and N pushes), and a flood spread across many throwaway
+-- accounts, which a per-pair cap alone would let straight through.
+create or replace function public.push_allowed(p_actor uuid, p_recipient uuid)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare r jsonb;
+begin
+  if p_actor is null or p_recipient is null then return true; end if;
+
+  r := public.rate_limit_hit(p_recipient, 'push:from:' || p_actor::text, 3600, 10);
+  if (r->>'allowed')::boolean is false then return false; end if;
+
+  r := public.rate_limit_hit(p_recipient, 'push:inbound:1h', 3600, 60);
+  if (r->>'allowed')::boolean is false then return false; end if;
+
+  return true;
+end;
+$$;
+
+revoke execute on function public.push_allowed(uuid, uuid) from public, anon, authenticated;
 
 -- Shared place-details cache. The RAW Google response is stored (not our derived
 -- Location) so transform fixes apply to already-cached rows; field_mask is part of
@@ -949,3 +1048,202 @@ create index places_cache_fetched_at on public.places_cache (fetched_at);
 
 alter table public.places_cache enable row level security;
 revoke all on public.places_cache from anon, authenticated;
+
+
+-- ---------------------------------------------------------------------------
+-- Contact matching (#92 item 8) — see
+-- 20261205000000_contacts_phone_hash_and_rate_limit.sql
+--
+-- The client sends plain SHA-256 hashes of normalized phone numbers (it has to:
+-- the pepper is server-side-only). A phone number is a ~10^10 keyspace, so that
+-- digest is not a secret — the rate limit above is what bounds submitted
+-- guesses. The pepper protects the OTHER direction: users.phone_hash cannot be
+-- reversed with a precomputed table, and nobody can compute the stored value for
+-- a number they're curious about without it.
+-- ---------------------------------------------------------------------------
+
+-- Pepper lives in Vault, per environment (a credential, and dev and prod must
+-- differ):  select vault.create_secret('<random>', 'contacts_hash_pepper');
+-- Returns that credential, so EXECUTE is revoked from everyone but the owner.
+create or replace function public.contacts_pepper()
+returns text
+language sql stable security definer set search_path = vault, public as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'contacts_hash_pepper';
+$$;
+
+revoke execute on function public.contacts_pepper() from public, anon, authenticated, service_role;
+
+-- The one definition of the stored form. Both the trigger and the lookup go
+-- through it so they cannot drift.
+create or replace function public.phone_hash_peppered(p_sha256_hex text, p_pepper text)
+returns text
+language sql immutable set search_path = public, extensions as $$
+  select case
+    when p_pepper is null or p_pepper = '' then null
+    when p_sha256_hex !~ '^[0-9a-fA-F]{64}$' then null
+    else encode(extensions.hmac(lower(p_sha256_hex), p_pepper, 'sha256'), 'hex')
+  end;
+$$;
+
+-- Phone number -> stored hash. Normalization mirrors normalizePhone in
+-- src/lib/contacts.ts (digits only; 10 digits get the US country code).
+create or replace function public.phone_hash_for_phone(p_phone text)
+returns text
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare
+  v_digits text;
+  v_pepper text;
+begin
+  v_pepper := public.contacts_pepper();
+  if v_pepper is null or v_pepper = '' then return null; end if;
+
+  v_digits := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
+  if length(v_digits) = 10 then v_digits := '1' || v_digits; end if;
+  if length(v_digits) < 10 then return null; end if;
+
+  return public.phone_hash_peppered(
+    encode(extensions.digest(v_digits, 'sha256'), 'hex'),
+    v_pepper
+  );
+end;
+$$;
+
+-- Both turn a guessed phone number into the value stored on the matching row, so
+-- neither is reachable from a client key.
+revoke execute on function public.phone_hash_peppered(text, text) from public, anon, authenticated;
+revoke execute on function public.phone_hash_for_phone(text)      from public, anon, authenticated;
+
+-- Clients keep a table-level INSERT/UPDATE grant on users (sign-up writes phone),
+-- and a column-level revoke can't take one column back while that stands. So the
+-- hash is recomputed from `phone` on EVERY write: a client-supplied phone_hash is
+-- always overwritten, which is what stops someone making themselves the match for
+-- an arbitrary hash.
+create or replace function public.users_set_phone_hash()
+returns trigger
+language plpgsql security definer set search_path = public as $$
+declare v_hash text;
+begin
+  v_hash := public.phone_hash_for_phone(new.phone);
+
+  if v_hash is not null then
+    new.phone_hash := v_hash;
+  elsif tg_op = 'UPDATE' and new.phone is not distinct from old.phone then
+    new.phone_hash := old.phone_hash;  -- pepper unconfigured: don't wipe a good backfill
+  else
+    new.phone_hash := null;
+  end if;
+
+  return new;
+end;
+$$;
+
+create trigger users_phone_hash
+  before insert or update on public.users
+  for each row execute function public.users_set_phone_hash();
+
+-- Idempotent; run after creating the Vault secret, or after rotating the pepper
+-- (which invalidates every stored hash).
+create or replace function public.backfill_phone_hashes()
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare v_rows integer;
+begin
+  if public.contacts_pepper() is null then
+    raise exception 'contacts_hash_pepper is not set in Vault; nothing to backfill with';
+  end if;
+
+  update public.users
+     set phone_hash = public.phone_hash_for_phone(phone)
+   where phone is not null
+     and phone_hash is distinct from public.phone_hash_for_phone(phone);
+
+  get diagnostics v_rows = row_count;
+  return v_rows;
+end;
+$$;
+
+revoke execute on function public.backfill_phone_hashes() from public, anon, authenticated;
+
+-- The lookup behind the match-contacts Edge Function. Peppering happens here, so
+-- the pepper never leaves the database and the function never reads a phone
+-- number. Returns only the four public profile columns the Find People list
+-- renders, and never the caller themselves.
+create or replace function public.match_contact_hashes(p_user uuid, p_hashes text[])
+returns table (id uuid, name text, handle text, avatar_url text)
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare
+  v_pepper   text;
+  v_peppered text[];
+begin
+  v_pepper := public.contacts_pepper();
+  if v_pepper is null or v_pepper = '' then
+    raise exception 'contacts_hash_pepper is not configured';
+  end if;
+
+  select array_agg(public.phone_hash_peppered(h, v_pepper))
+    into v_peppered
+    from unnest(p_hashes) as h
+   where h ~ '^[0-9a-fA-F]{64}$';
+
+  if v_peppered is null then return; end if;
+
+  return query
+    select u.id, u.name, u.handle, u.avatar_url
+      from public.users u
+     where u.phone_hash = any(v_peppered)
+       and u.id <> p_user;
+end;
+$$;
+
+revoke execute on function public.match_contact_hashes(uuid, text[]) from public, anon, authenticated;
+grant  execute on function public.match_contact_hashes(uuid, text[]) to service_role;
+
+
+-- ---------------------------------------------------------------------------
+-- Maintenance (#92 item 9) — see 20261205001000_notification_flood_cap.sql
+--
+-- Scheduled nightly with pg_cron ('nightly-maintenance', 04:23 UTC) where the
+-- extension can be enabled; otherwise this is a manual ops task — the functions
+-- are the deliverable, the schedule is a convenience. The other half of that
+-- migration is the push flood cap: push_allowed, above.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.prune_old_notifications(p_days integer default 90)
+returns integer
+language plpgsql security definer set search_path = public as $$
+declare v_rows integer;
+begin
+  delete from public.notifications
+   where created_at < now() - make_interval(days => greatest(1, p_days));
+  get diagnostics v_rows = row_count;
+  return v_rows;
+end;
+$$;
+
+revoke execute on function public.prune_old_notifications(integer) from public, anon, authenticated;
+
+create or replace function public.nightly_maintenance()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_notifications integer;
+  v_usage         integer;
+  v_cache         integer;
+begin
+  v_notifications := public.prune_old_notifications(90);
+
+  delete from public.api_usage where window_start < now() - interval '2 days';
+  get diagnostics v_usage = row_count;
+
+  delete from public.places_cache where fetched_at < now() - interval '45 days';
+  get diagnostics v_cache = row_count;
+
+  return jsonb_build_object(
+    'notifications_deleted', v_notifications,
+    'api_usage_deleted',     v_usage,
+    'places_cache_deleted',  v_cache
+  );
+end;
+$$;
+
+revoke execute on function public.nightly_maintenance() from public, anon, authenticated;

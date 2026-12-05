@@ -33,6 +33,8 @@ searching for "zoi", you won't find it.
   (profile pic). Both public, per-user folder RLS (`<uid>/...`).
 - **Contacts:** expo-contacts + expo-crypto — phone numbers are SHA-256 hashed on device
   and matched by the `match-contacts` Edge Function (raw numbers never leave the phone).
+  The server side is metered and peppered — see *Edge Functions* — because a phone number
+  is a ~10^10 keyspace, so a bare SHA-256 of one is not a secret.
 
 ## Running
 
@@ -140,7 +142,8 @@ supabase/
   functions/
     places/index.ts         # Deno Edge Function: Google Places proxy (key server-side;
                             #   auth.getUser() + per-user rate limit + details cache)
-    match-contacts/index.ts # phone-hash contact matching (service role, hashes only in transit)
+    match-contacts/index.ts # phone-hash contact matching (auth.getUser() + per-user hash
+                            #   budget; the lookup itself is match_contact_hashes() in the DB)
     push/index.ts           # (verify_jwt=false, shared-secret) sends one notifications row
                             #   to the recipient's devices via the Expo Push API
 cloudflare/
@@ -338,7 +341,8 @@ was deep-navigated into (AddExperience can be the stack root).
   `20261203000000_lock_down_public_reads`), and note that a bare
   `revoke select (phone) …` is a documented no-op while a table-level grant exists: the
   table grant has to go first, then re-grant the readable columns. Consequence for queries:
-  **never `select('*')` on `users`** — `*` expands to `phone` and 42501s. Use
+  **never `select('*')` on `users`** — `*` expands to `phone` (and now `phone_hash`) and
+  42501s. Use
   `USER_COLUMNS` from `lib/users.ts`. Closing `phone` was only half of it, though: the
   policy stayed `using (true)`, so the rest of the directory (name, handle, avatar) was
   still enumerable with the anon key. Migration `20261205100000` scoped that policy
@@ -507,8 +511,10 @@ if (!user) return json({ error: 'unauthorized' }, 401);
 `20261204000000_places_rate_limit_and_cache`), both on tables with **no client path at all**
 — RLS on with zero policies *and* the default anon/authenticated grants revoked, so only the
 service role gets in:
-- `places_rate_limit(user, action)` — atomic per-user fixed-window counters in
-  `places_usage`, generous for debounced autocomplete, much tighter on `details`. A denial
+- `places_rate_limit(user, action)` — atomic per-user fixed-window counters in `api_usage`
+  (renamed from `places_usage` in `20261205000000` once contacts and push started sharing
+  it; the one implementation is `rate_limit_hit(user, bucket, window, max, weight)`),
+  generous for debounced autocomplete, much tighter on `details`. A denial
   is a 429 + `Retry-After`; LocationSearch shows a "slow down" banner for it rather than an
   outage one. Fail-closed: a limiter error is a 503, never a free Google request.
 - `places_cache` — `details` responses keyed by `(place_id, field_mask)`, 30-day TTL. A
@@ -518,6 +524,36 @@ service role gets in:
 
 Restricting the Google key itself (API restrictions, daily quota, billing budget alert) is a
 GCP console change, not reachable from this repo — it's the complementary half of #92 item 3.
+
+### Contact matching is an oracle, so it is metered (#92 item 8)
+
+`match-contacts` answers "is this phone number registered?". Authenticating the caller
+doesn't change that — a phone number is a ~10^10 keyspace, so the SHA-256 the client sends
+is brute-forceable and "it's hashed" buys nothing against someone submitting candidate
+hashes. Three controls (migration `20261205000000_contacts_phone_hash_and_rate_limit`):
+
+- **A per-request cap** of 1000 hashes. `MAX_HASHES` in the function and `MATCH_BATCH` in
+  `lib/contacts.ts` must stay equal — the client chunks a large address book to match, and
+  lowering one side alone turns a big contact book into a 400.
+- **`contacts_rate_limit(user, hashes)`** — metered in **hashes, not requests** (the
+  `p_weight` argument to `rate_limit_hit`), so splitting a scan across many calls buys
+  nothing: 10k/hour, 30k/day. Generous for a real address book, negligible against the
+  keyspace. A denial is a 429; FindPeople says "checked too many contacts", not "try again
+  in a moment", because the window is hours.
+- **`users.phone_hash`** = `HMAC(pepper, sha256(normalized phone))`, maintained by the
+  `users_phone_hash` trigger, probed through an index by `match_contact_hashes()`. The
+  function never reads a phone number, and the peppering happens in the DB so the pepper
+  (Vault: `contacts_hash_pepper`, per environment) exists in exactly one place. Note what
+  the pepper does and doesn't do: the client still sends unpeppered SHA-256, because the
+  pepper can't ship in the app — it protects the stored column from a rainbow table, and
+  the rate limit is what bounds guessing.
+
+Two gotchas live here. The trigger recomputes the hash on **every** write to `users`, not
+just `update of phone`: clients keep a table-level INSERT/UPDATE grant (sign-up writes
+`phone`) and a column revoke can't take one column back while that grant stands, so
+overwriting is what keeps `phone_hash` from being client-settable. And normalization is
+duplicated in three places — `lib/contacts.ts`, the function's comment, and
+`phone_hash_for_phone()` — which must agree or nothing ever matches.
 
 ### Push notifications (#74)
 
@@ -545,6 +581,16 @@ select vault.create_secret('<same random>', 'push_secret');        -- for the tr
 `push_config()` returns nulls until both Vault secrets exist, and the trigger no-ops on
 null — so a fresh database or restored backup simply has push disabled rather than
 erroring on every notification.
+
+**Flooding is capped in the trigger, not in the app** (#92 item 9, migration
+`20261205001000_notification_flood_cap`). The partial unique indexes on `notifications`
+only absorb churn (follow/unfollow); N trips each inviting the same victim is N rows and N
+pushes. `push_allowed(actor, recipient)` caps the **push** at 10 per actor→recipient per
+hour and 60 inbound per recipient per hour (the second one is what a crowd of throwaway
+accounts runs into). The notification **row is still written** — the cap drops the buzz,
+never the record, so Activity stays complete. Retention is the other half:
+`nightly_maintenance()` prunes notifications past 90 days, scheduled with pg_cron where the
+extension can be enabled.
 
 **Verified end-to-end on a physical device (2026-08-13)** — a real trip invite produced a
 lock-screen notification. Note what testing it requires: a dev/preview build (remote push
