@@ -47,6 +47,7 @@ type Props = {
   onClose: () => void;
   // Navigation stays the screen's job — the drawer knows nothing about the stack.
   onEditProfile: () => void;
+  onBlockedAccounts: () => void;
 };
 
 // Everything account-level, in one right-edge drawer (#90): profile actions, the two
@@ -57,7 +58,7 @@ type Props = {
 // (not a dependency) and this is a menu, not a navigation surface. It's the same
 // shape as the app's other overlays: a <Modal transparent> over <SheetBackdrop>,
 // with an animated translateX panel.
-export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Props) {
+export function AccountDrawer({ visible, profile, onClose, onEditProfile, onBlockedAccounts }: Props) {
   // The panel is full-height under a translucent status bar, so its own content has to
   // clear the notch/dynamic island and the home indicator. Read the insets through the
   // hook rather than wrapping the body in <SafeAreaView>: the native view resolves its
@@ -219,6 +220,12 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
                       onPress={() => close(() => shareProfile(profile.id, profile.handle))}
                     />
                   )}
+                </View>
+
+                <View style={styles.group}>
+                  {/* The only way back from a block — the people on that list are
+                      invisible everywhere else in the app by design. */}
+                  <DrawerRow icon="ban-outline" label="Blocked accounts" onPress={() => close(onBlockedAccounts)} />
                 </View>
 
                 <View style={[styles.group, styles.linkGroup]}>

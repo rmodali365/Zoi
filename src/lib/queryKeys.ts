@@ -15,4 +15,6 @@ export const qk = {
   notifications: ['notifications'] as const,
   notificationsUnread: ['notifications', 'unread'] as const,
   saveCounts: (ids: string[]) => ['save-counts', ids] as const,
+  blockedUsers: ['blocked-users'] as const,
+  blockedIds: ['blocked-ids'] as const,
 };

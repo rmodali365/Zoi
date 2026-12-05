@@ -273,6 +273,7 @@ export function ProfileScreen({ navigation }: Props) {
         profile={profile}
         onClose={() => setMenuOpen(false)}
         onEditProfile={() => navigation.navigate('EditProfile')}
+        onBlockedAccounts={() => navigation.navigate('BlockedAccounts')}
       />
     </SafeAreaView>
   );

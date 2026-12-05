@@ -87,6 +87,7 @@ src/
     experienceParticipants.ts # who's on an experience: invite/accept/decline/remove
     tripMembers.ts          # collaborative trips: roster, invite/accept/decline, leave/remove,
                             #   joined-trip ids (feeds getMyTrips + the feed)
+    safety.ts               # block/unblock + blocked list (via blocked_profiles RPC), file reports
     saves.ts                # Wishlist (want-to-do): save/unsave, getSavedIds, saved list w/ authors,
                             #   getSaveCounts (aggregate-only, via save_counts definer fn)
     notifications.ts        # in-app activity: follow/save events (written by DB triggers)
@@ -110,6 +111,7 @@ src/
     SuggestedUsers.tsx      # horizontal user cards w/ Follow ("Suggested for you")
     LocationSearch.tsx      # debounced Places autocomplete + select
     TripPickerSheet.tsx     # "Add to which trip?" sheet -> addStopFromPlace (Wishlist "+")
+    ReportSheet.tsx         # pick a reason (+ optional detail) -> reports row; UserProfile + detail
     README.md               # design-system usage guide
   constants/
     theme.ts                # COLORS / SPACING / RADIUS / FONT design tokens
@@ -137,6 +139,7 @@ src/
     profile/ProfileScreen.tsx     # own profile: avatar, counts, share, trips strip, ranked list
     profile/UserProfileScreen.tsx # someone else's profile (follow, browse trips/experiences)
     profile/FollowListScreen.tsx  # followers / following list
+    profile/BlockedAccountsScreen.tsx # unblock list (the only surface blocked users appear on)
     profile/EditProfileScreen.tsx # edit name/@handle/avatar (modal)
     profile/TripDetailScreen.tsx  # trip itinerary: city sections, map, owner add-stop (kind
                             #   picker + per-kind fields) / reorder / move-to-section
@@ -258,6 +261,46 @@ row or embed needs a "deleted user" case. Everything exclusively theirs then cas
 away normally, and the existing `experience_rankings_cleanup` trigger prunes or
 re-plans whatever their departing rankings leave behind — the same path as
 `leaveExperience`, not a reimplementation of it.
+
+### Block and report (App Store 1.2)
+
+Guideline 1.2 requires a UGC app to offer reporting, blocking, a way to filter
+objectionable content, and a published contact. Zoi has public profiles, photos and
+free-text takes, so it's in scope.
+
+**Blocking is mutual and enforced in RLS** (migration `20261205200000`), not in the
+client. Client-side filtering would be decorative here: profiles, experiences and trips
+are readable by any authenticated user, so anyone could read the rows straight off
+PostgREST with the key from the app bundle. One definer predicate, `is_blocked(other)`,
+returns true when *either* side has blocked the other, and every read policy ANDs it in
+— `users`, `experiences`, `trips`, `follows`, `notifications`.
+
+The split follows the data model: `experiences` is filtered by `created_by` (the shared
+half) and `experience_rankings` by each ranking's `user_id` (the personal half). So a
+shared outing a friend logged stays visible while the blocked person's ranking, photos
+and quick take drop out of it — hiding the whole post because one of several
+participants is blocked would delete your friend's content from your own feed.
+
+Two consequences worth knowing:
+- **`blocks` has no read path for the blocked party.** Listing who blocked you is itself
+  a harassment vector, so the policy only exposes rows where you're the blocker.
+- **The blocked list needs an RPC.** The profiles policy hides exactly the people you
+  blocked, so a normal select (or a PostgREST embed) returns nothing to render —
+  `blocked_profiles()` is a definer function scoped to `auth.uid()`'s own blocks, and
+  `BlockedAccountsScreen` is the one surface they appear on. Without it a block would be
+  permanent.
+
+A `blocks_sever_ties` trigger drops the follow in both directions plus any pending
+trip/experience invitations, so there's no window where a block is recorded while the
+follow still stands — and it's a trigger rather than client code because a follow
+surviving a block is a correctness bug.
+
+**Reports** (`reports`) are private to their reporter: insert-your-own and
+select-your-own, with no UPDATE or DELETE policy at all. The reported person can never
+see that they were reported or by whom, and a retractable report would make the
+moderation record worthless. The target is split across typed FK columns so each keeps
+referential integrity and a deleted target nulls out rather than dangling — the report
+survives the content, because the pattern of reports against an account is the signal.
 
 ### Collaborative trips (#67)
 A trip can have members: `trip_members (trip_id, user_id, status, invited_by)`. The
