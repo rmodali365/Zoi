@@ -1,5 +1,4 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { AppTabParamList } from '@/types';
 import { ZoiMark } from '@/components/ui/ZoiMark';
@@ -61,14 +60,16 @@ function ProfileIcon({ color, focused, size }: IconProps) {
   );
 }
 
-// Log is the mark itself on a filled disc — the design's `.zoi-action`, which is
-// labelled "Log a new experience". It reads as the one thing you *do* rather than a
-// place you go, which is exactly what this tab is.
-function LogIcon({ focused, size }: IconProps) {
+// Log is the mark itself — the design labels this slot "Log a new experience". It
+// takes the same tint as the other three (brand when selected, matching their spark)
+// so the bar stays one row of equals.
+function LogIcon({ color, focused, size }: IconProps) {
   return (
-    <View style={[styles.action, focused && styles.actionFocused]}>
-      <ZoiMark size={size * 0.78} color={COLORS.background} centerColor={COLORS.accent} />
-    </View>
+    <ZoiMark
+      size={size}
+      color={focused ? COLORS.brand : color}
+      centerColor={COLORS.background}
+    />
   );
 }
 
@@ -86,19 +87,3 @@ export function TabIcon({
   const Icon = ICONS[route];
   return <Icon {...props} />;
 }
-
-const styles = StyleSheet.create({
-  action: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.accent,
-  },
-  // Brand blue when you're in the log flow, so the disc still reports selection the
-  // way the other three do.
-  actionFocused: {
-    backgroundColor: COLORS.brand,
-  },
-});
