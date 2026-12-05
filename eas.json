@@ -7,7 +7,9 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "ios": { "simulator": true },
+      "ios": {
+        "simulator": true
+      },
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://ckfpzzddogzdbjtxmahq.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNrZnB6emRkb2d6ZGJqdHhtYWhxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA4NjkxMTIsImV4cCI6MjA5NjQ0NTExMn0.78mMT4zAyB0OGrNokQuAPVVQnHTZ8S95A3zsoAk-DBY"
@@ -29,6 +31,9 @@
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ascAppId": "6800185203",
+      "appleTeamId": "39AY5ML2YA"
+    }
   }
 }
