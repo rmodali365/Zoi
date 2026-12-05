@@ -17,13 +17,29 @@ export async function sendOtp(phone: string): Promise<void> {
 }
 
 // Verify the SMS code. Throws on an invalid code. On success, reports whether the
-// authenticated user already has a profile row (returning user) or not (new user).
-export async function verifyOtp(phone: string, token: string): Promise<{ hasProfile: boolean }> {
+// authenticated user already has a profile row (returning user) or not (new user) —
+// or `null` when that could not be determined, which is NOT the same as "new user".
+//
+// The distinction matters because the caller routes on it: treating a failed lookup as
+// "no profile" sends a returning user to SetupProfile, where their own handle comes
+// back as already taken. The code was good and the session is live either way, so this
+// never fails the sign-in; RootNavigator's auth-state listener resolves the profile
+// independently.
+export async function verifyOtp(
+  phone: string,
+  token: string,
+): Promise<{ hasProfile: boolean | null }> {
   const { data, error } = await supabase.auth.verifyOtp({ phone, token, type: 'sms' });
   if (error) throw error;
   const userId = data.user?.id;
   if (!userId) return { hasProfile: false };
-  const { data: profile } = await supabase.from('users').select('id').eq('id', userId).maybeSingle();
+
+  const { data: profile, error: profileError } = await supabase
+    .from('users')
+    .select('id')
+    .eq('id', userId)
+    .maybeSingle();
+  if (profileError) return { hasProfile: null };
   return { hasProfile: !!profile };
 }
 

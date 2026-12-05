@@ -23,7 +23,7 @@ export function VerifyOtpScreen({ navigation, route }: Props) {
 
   async function handleVerify() {
     setLoading(true);
-    let hasProfile: boolean;
+    let hasProfile: boolean | null;
     try {
       ({ hasProfile } = await verifyOtp(phone, otp));
     } catch {
@@ -34,11 +34,15 @@ export function VerifyOtpScreen({ navigation, route }: Props) {
       setLoading(false);
     }
 
-    if (!hasProfile) {
+    if (hasProfile === false) {
       // New user — collect their name and handle
       navigation.navigate('SetupProfile', { phone });
     }
-    // Returning user — RootNavigator's onAuthStateChange will switch to App automatically
+    // Returning user — RootNavigator's onAuthStateChange will switch to App
+    // automatically. `null` means the profile lookup failed, not that there's no
+    // profile: stay put and let that same listener decide, rather than risking
+    // SetupProfile for someone who already has an account.
+    
   }
 
   return (
