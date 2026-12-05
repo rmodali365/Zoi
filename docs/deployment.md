@@ -23,6 +23,38 @@ building, not after.
 
 ## Status: prod migrated 2026-08-13 ✅
 
+> **Update 2026-12-05:** prod is current through
+> **`20261205210000_lock_blocks_reports_grants`** — the App Store safety gates
+> (#102: `20261204010000_account_deletion` + `20261205200000_blocks_and_reports`) plus a
+> follow-up found by probing afterwards. Backup first: `prod-backup-20261204.json`
+> (117 rows). `verify-schema.py` passes on **both** projects, and the ledgers match.
+>
+> **`db push` needed `--include-all`.** `20261204010000` sorts *before* prod's then-latest
+> applied migration (`20261205100000`), because it was written on a branch while the #92
+> security work was landing — the ordering hazard this file keeps warning about, which
+> bites exactly when a branch lives longer than a day. Safe here only because that
+> migration creates one function and depends on nothing applied after it; that was checked
+> before reaching for the flag, not assumed.
+>
+> **The Edge Function is the half that matters.** `transfer_account_content()` reassigns
+> content so a deletion can't take other people's posts with it, but the auth check and
+> the storage cleanup live in `delete-account`, which doesn't ride along with a migration.
+> Deployed separately, and verified reachable: anon → 401, an invalid token → 401, and no
+> longer 404.
+>
+> **Probing afterwards found a gap in the new work itself.** `blocks` and `reports`
+> returned `200 []` to anon where every other hardened table returns 401: RLS scoped them
+> correctly, but they kept the default anon SELECT grant, leaving the policy as the only
+> barrier. That is the shape of #92 item 1 — `users` had RLS too. Closed by
+> `20261205210000`, on both projects, and both tables are now in the verifier's
+> session-only read list so the next table shipped that way fails a check instead of
+> waiting to be noticed.
+>
+> Also fixed in the same sitting: `eas.json` had been left invalid. `ascAppId` and
+> `appleTeamId` were put directly on `submit.production`, and since eas-cli validates the
+> whole file before running anything, that broke `eas build` as well as `eas submit`.
+> Submit profiles are per-platform; the keys belong under `ios`.
+
 > **Update 2026-12-04:** prod is now current through
 > **`20261205100000_scope_user_directory_to_authenticated`** — the whole #92 security
 > promotion (all seven migrations the "Pending promotion" section used to list) went over
