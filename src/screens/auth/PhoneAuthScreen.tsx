@@ -1,71 +1,75 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View, StyleSheet, TextInput, TouchableOpacity,
-  SafeAreaView, KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  SafeAreaView, KeyboardAvoidingView, Platform, ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
+import { StepDots } from '@/components/ui/StepDots';
 import { sendOtp } from '@/lib/auth';
+import { haptics } from '@/lib/haptics';
+import { describeError, httpStatusOf, readFailureMessage } from '@/lib/errors';
+import { useBanner } from '@/contexts/BannerContext';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
+import { useResendCooldown } from './resendCooldown';
 
 type Props = {
   navigation: NativeStackNavigationProp<AuthStackParamList, 'PhoneAuth'>;
 };
-
-// Resend cooldown (#92 item 9). Every "Send code" tap is an SMS: free today only
-// because prod still uses Supabase test OTPs, and a real per-message cost the
-// moment Twilio is wired. The button used to be disabled only while the request
-// was in flight, so holding it down sent a message per tap — and this screen
-// stays mounted behind VerifyOtp, so going back and tapping again hits the same
-// path.
-//
-// This is a UX guard, not a security control: it lives in the client and a script
-// never loads it. The server-side half is Supabase Auth's own SMS rate limits
-// plus CAPTCHA (hCaptcha/Turnstile), which are dashboard settings and must be on
-// before Twilio goes live.
-const RESEND_COOLDOWN_MS = 45_000;
 
 function formatPhone(raw: string): string {
   return raw.startsWith('+') ? raw : `+1${raw.replace(/\D/g, '')}`;
 }
 
 export function PhoneAuthScreen({ navigation }: Props) {
+  const { show } = useBanner();
   const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
-  // Which number the last code went to, and when it stops being a resend. Scoped
-  // to the number so fixing a typo isn't punished with a 45-second wait.
+  // Which number the last code went to. The cooldown is scoped to it so fixing a
+  // typo isn't punished with a 45-second wait.
   const [sentTo, setSentTo] = useState<string | null>(null);
-  const [cooldownUntil, setCooldownUntil] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-
-  // Self-rescheduling tick that stops once the cooldown lapses, so there's no
-  // interval running for the whole life of the screen.
-  useEffect(() => {
-    if (cooldownUntil <= now) return;
-    const t = setTimeout(() => setNow(Date.now()), 500);
-    return () => clearTimeout(t);
-  }, [cooldownUntil, now]);
+  const [error, setError] = useState<string | null>(null);
+  const { secondsLeft, start: startCooldown } = useResendCooldown();
 
   const formatted = formatPhone(phone);
-  const secondsLeft = Math.max(0, Math.ceil((cooldownUntil - now) / 1000));
   const cooling = secondsLeft > 0 && sentTo === formatted;
 
   async function handleSendOtp() {
+    haptics.lightTap();
+    setError(null);
     setLoading(true);
     try {
       await sendOtp(formatted);
-    } catch (e) {
-      Alert.alert('Error', e instanceof Error ? e.message : 'Could not send the code.');
+    } catch (err) {
+      haptics.error();
+      console.warn(`[PhoneAuth] send code failed: ${describeError(err)}`);
+      // Two different failures, two different surfaces (see VerifyOtp for the
+      // same split). A 4xx is the server rejecting the number itself, which is
+      // something to fix in the field and so belongs under it; anything else is
+      // the request not getting through, which is what the app-wide Banner is
+      // for. Neither is an Alert any more — a system modal was the least polished
+      // error surface in the app and the only one these screens had.
+      const status = httpStatusOf(err);
+      if (status === 429) {
+        show({
+          title: 'Too many requests',
+          message: 'Wait a minute before asking for another code.',
+          icon: 'alert-circle',
+        });
+      } else if (status && status >= 400 && status < 500) {
+        setError("We couldn't text that number. Check it and try again.");
+      } else {
+        show({ title: "Couldn't send the code", message: readFailureMessage(err), icon: 'alert-circle' });
+      }
       return;
     } finally {
       setLoading(false);
     }
     // Only a sent code starts the clock — a failure shouldn't lock the button.
     setSentTo(formatted);
-    setCooldownUntil(Date.now() + RESEND_COOLDOWN_MS);
-    setNow(Date.now());
-    navigation.navigate('VerifyOtp', { phone: formatted });
+    startCooldown();
+    navigation.navigate('VerifyOtp', { phone: formatted, codeSentAt: Date.now() });
   }
 
   const disabled = !phone || loading || cooling;
@@ -76,23 +80,33 @@ export function PhoneAuthScreen({ navigation }: Props) {
         style={styles.inner}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <TouchableOpacity style={styles.back} onPress={() => navigation.goBack()}>
-          <AppText variant="body" color={COLORS.textSecondary}>← Back</AppText>
-        </TouchableOpacity>
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.back} onPress={() => navigation.goBack()}>
+            <AppText variant="body" color={COLORS.textSecondary}>← Back</AppText>
+          </TouchableOpacity>
+          <StepDots step={1} of={3} />
+          <View style={styles.headerSpacer} />
+        </View>
 
         <View style={styles.content}>
-          <AppText variant="display">What's your number?</AppText>
-          <AppText variant="body" color={COLORS.textSecondary}>We'll text you a code to log in.</AppText>
+          <AppText variant="display">What&apos;s your number?</AppText>
+          <AppText variant="body" color={COLORS.textSecondary}>We&apos;ll text you a code to log in.</AppText>
 
           <TextInput
-            style={styles.input}
+            style={[styles.input, !!error && styles.inputError]}
             value={phone}
-            onChangeText={setPhone}
+            onChangeText={(next) => { setPhone(next); if (error) setError(null); }}
             placeholder="+1 (555) 000-0000"
             placeholderTextColor={COLORS.textMuted}
             keyboardType="phone-pad"
+            textContentType="telephoneNumber"
+            autoComplete="tel"
             autoFocus
           />
+
+          {!!error && (
+            <AppText variant="caption" color={COLORS.error} style={styles.error}>{error}</AppText>
+          )}
 
           <TouchableOpacity
             style={[styles.button, disabled && styles.buttonDisabled]}
@@ -123,7 +137,13 @@ export function PhoneAuthScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   inner: { flex: 1, paddingHorizontal: SPACING.xl },
-  back: { paddingTop: SPACING.md },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingTop: SPACING.md,
+  },
+  back: { flex: 1 },
+  headerSpacer: { flex: 1 },
   content: { flex: 1, justifyContent: 'center', gap: SPACING.md },
   input: {
     borderWidth: 1.5,
@@ -136,6 +156,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     marginTop: SPACING.sm,
   },
+  inputError: { borderColor: COLORS.error },
+  error: { marginTop: -SPACING.sm },
   button: {
     backgroundColor: COLORS.brand,
     borderRadius: RADIUS.md,

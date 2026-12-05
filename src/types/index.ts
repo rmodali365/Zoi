@@ -192,9 +192,11 @@ export type RootStackParamList = {
 };
 
 export type AuthStackParamList = {
-  Welcome: undefined;
+  Intro: undefined;
   PhoneAuth: undefined;
-  VerifyOtp: { phone: string };
+  // `codeSentAt` carries the resend cooldown across from PhoneAuth, so landing on
+  // the OTP screen doesn't reset it into a free extra SMS.
+  VerifyOtp: { phone: string; codeSentAt: number };
   SetupProfile: { phone: string };
 };
 

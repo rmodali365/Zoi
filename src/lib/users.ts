@@ -15,9 +15,13 @@ export function cleanHandle(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9_]/g, '');
 }
 
-// Whether a handle is already taken (used to pre-check before profile creation).
+// Whether a handle is already taken. Drives the live availability check on
+// SetupProfile, so it *throws* on a failed lookup rather than answering `false`:
+// a refused or unreachable query reading as "available" would draw a green tick
+// over a handle nobody has checked.
 export async function handleTaken(handle: string): Promise<boolean> {
-  const { data } = await supabase.from('users').select('id').eq('handle', handle).maybeSingle();
+  const { data, error } = await supabase.from('users').select('id').eq('handle', handle).maybeSingle();
+  if (error) throw error;
   return !!data;
 }
 

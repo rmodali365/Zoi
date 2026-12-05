@@ -84,7 +84,7 @@ type Startup = {
   profileComplete: boolean;
   // True when there IS a session but we couldn't confirm its profile. Kept
   // separate from `profileComplete: false` so a failed lookup doesn't quietly
-  // route a signed-in user back to the Welcome screen.
+  // route a signed-in user back to the intro screen.
   profileFailed: boolean;
 };
 

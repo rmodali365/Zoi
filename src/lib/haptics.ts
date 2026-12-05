@@ -18,5 +18,13 @@ export const haptics = {
   // A user-facing error: wrong OTP, handle taken.
   error: () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error),
   // Light confirmation for social taps: save/unsave, follow/unfollow, copy stop.
+  // Also the auth flow's CTAs — "Get started", "Send code", "Resend".
   lightTap: () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light),
+  // One character revealing in the intro blurb's typewriter. Softest impact
+  // available, because these fire in a rapid sequence and anything heavier reads
+  // as a buzz rather than as texture. The throttle lives at the call site
+  // (IntroScreen), not here: one tick per character at the reveal rate coalesces
+  // into mush on the Taptic Engine, so the reveal and the ticks run on separate
+  // clocks.
+  typeTick: () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft),
 };

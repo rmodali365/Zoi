@@ -102,7 +102,8 @@ src/
     queryClient.ts          # shared React Query client
     queryKeys.ts            # qk — centralized query keys (reads + invalidations can't drift)
   components/
-    ui/                     # primitives: AppText, Avatar, Card, Chip, SegmentedControl, DateField, FollowButton
+    ui/                     # primitives: AppText, Avatar, Card, Chip, SegmentedControl, DateField,
+                            #   FollowButton, StepDots (auth flow progress)
     ExperienceCard.tsx      # feed card: author, photo, place, rank, tags, quick take, save button
     TripFeedCard.tsx        # feed card for a followed user's trip (cover + itinerary summary)
     ExperienceRow.tsx       # compact ranked-list row
@@ -121,14 +122,15 @@ src/
   types/index.ts            # all shared types + navigation param lists
   navigation/
     index.tsx               # RootNavigator: session+profile -> App, else Auth; deep-link config
-    AuthNavigator.tsx       # Welcome -> PhoneAuth -> VerifyOtp -> SetupProfile
+    AuthNavigator.tsx       # Intro -> PhoneAuth -> VerifyOtp -> SetupProfile
     AppNavigator.tsx        # bottom tabs (Ionicons): Feed / Experiences / Log / Profile
     FeedNavigator.tsx       # FeedHome, FindPeople (modal), Search, UserProfile, FollowList, TripDetail
     ExperiencesNavigator.tsx# ExperiencesHome (MyListScreen) + TripDetail
     LogNavigator.tsx        # LogHome, AddExperience, RankExperience, StartTrip
     ProfileNavigator.tsx    # ProfileHome, TripDetail, UserProfile, FollowList, EditProfile (modal)
   screens/
-    auth/                   # Welcome, PhoneAuth, VerifyOtp, SetupProfile
+    auth/                   # Intro (typewriter pitch), PhoneAuth, VerifyOtp, SetupProfile
+                            #   + resendCooldown.ts (the shared resend clock)
     feed/FeedScreen.tsx     # followed users' experiences; pull-to-refresh, save, Find friends,
                             #   activity bell (unread dot)
     feed/FindPeopleScreen.tsx  # search users by name/@handle, follow/unfollow, contacts matching + invite
@@ -170,7 +172,19 @@ cloudflare/
 ### Auth flow
 Phone OTP via Supabase. `VerifyOtpScreen` keys off the **auth user** (1:1 with phone):
 existing profile row → straight into app; no profile row → `SetupProfile` (name + handle)
-→ `setProfileComplete(true)`. No separate onboarding screen.
+→ `setProfileComplete(true)`. No separate onboarding screen beyond the intro.
+
+`IntroScreen` is the first route and the whole pre-signup pitch — it absorbed the old
+`WelcomeScreen` rather than sitting in front of it (#109). The blurb types itself out
+character by character with throttled `haptics.typeTick()`, then "Get started" fades in;
+tap anywhere to skip, and a `zoi.intro.seen.v1` AsyncStorage flag means it only plays once
+per install. Reduce Motion or VoiceOver renders the finished paragraph with no ticks.
+
+The three form screens carry `StepDots` (1→3). The flow has **no `Alert.alert`**: something
+wrong with what was typed is inline field error text, a request that failed is a `Banner`
+(`useBanner`) built from `describeError`/`readFailureMessage`, split on `httpStatusOf` — a
+4xx is the input, anything else is the network. `haptics.success()` fires exactly once, at
+profile creation for a new user or at OTP acceptance for a returning one, never both.
 
 ### Data model
 An outing is split in two, and that split is the most important thing in the schema
