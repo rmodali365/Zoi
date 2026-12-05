@@ -200,8 +200,18 @@ Two things about this are easy to get wrong (#109):
 `AuthStackParamList`) and types the product's pitch out character by character with
 `haptics.typeTick()`. The reveal rate (~26ms/char) and the tick rate (min ~58ms gap,
 alphanumerics only) are deliberately separate: one impact per character coalesces into an
-audible buzz on the Taptic Engine. Reduced motion, an active screen reader, or the
-AsyncStorage seen flag (`zoi.intro.seen.v1`) all render the blurb at once with no ticks.
+audible buzz on the Taptic Engine. Reduced motion or an active screen reader render the
+blurb at once with no ticks.
+
+**The reveal plays at most once, and only for a brand-new registration** — it was
+replaying on every launch (#114 review). Two gates, because the Auth stack mounts for more
+reasons than a fresh signup: the seen flag in `lib/introSeen.ts`, claimed when the reveal
+*starts* (claiming it on completion let a force-quit mid-reveal buy a second play), and
+`hasSession()` — someone who verified an OTP and quit before finishing `SetupProfile` comes
+back into this same stack and is not a new user. The flag lives in **SecureStore, not
+AsyncStorage**: AsyncStorage is a dependency nothing else in the app uses, so the native
+module is only present in a build made after it was added, and the original `.catch(() =>
+null)` swallowed the rejection — the flag silently never persisted, with nothing in the log.
 
 Onboarding reports failures the way the rest of the app does — inline field errors plus
 `Banner` via `useBanner`, with `describeError`/`readFailureMessage` from `lib/errors.ts`.

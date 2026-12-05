@@ -3,10 +3,11 @@ import {
   View, StyleSheet, TouchableOpacity, SafeAreaView, Pressable,
   Animated, Easing, AccessibilityInfo,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
+import { hasSession } from '@/lib/auth';
+import { hasSeenIntro, markIntroSeen } from '@/lib/introSeen';
 import { haptics } from '@/lib/haptics';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
@@ -35,10 +36,19 @@ const REVEAL_MS = 26;
 // skipped, so the rhythm follows the words.
 const TICK_MIN_GAP_MS = 58;
 
-// Set once the reveal has been watched (or skipped), so a sign-out → sign-in
-// doesn't replay the pitch. Survives sign-out, resets on reinstall — tap-to-skip
-// covers that case. Versioned so new copy can choose to show again.
-const SEEN_KEY = 'zoi.intro.seen.v1';
+// The reveal plays at most ONCE, and only for a brand-new registration. Two
+// independent gates, because the Auth stack mounts for more reasons than a fresh
+// signup (#114 review — it was replaying on every launch):
+//
+//   1. the persisted seen flag (lib/introSeen.ts), claimed the moment the reveal
+//      starts, so quitting part-way through doesn't buy a second play; and
+//   2. whether a session already exists — someone who verified an OTP and quit
+//      before finishing SetupProfile comes back into this same stack, and they
+//      are not a new user being pitched to.
+//
+// Neither alone is enough: the flag is per-install state that a reinstall clears,
+// and the session check says nothing about someone who opens the app repeatedly
+// without ever signing up.
 
 function isTickable(ch: string): boolean {
   return /[A-Za-z0-9]/.test(ch);
@@ -47,9 +57,8 @@ function isTickable(ch: string): boolean {
 export function IntroScreen({ navigation }: Props) {
   // How many characters are visible.
   const [revealed, setRevealed] = useState(0);
-  // null = still deciding (storage + accessibility reads are async). true = show
-  // the whole blurb at once, with no ticks: reduced motion, a screen reader, or
-  // they've seen it before.
+  // null = still deciding (the storage, session and accessibility reads are all
+  // async). true = show the whole blurb at once, with no ticks.
   const [instant, setInstant] = useState<boolean | null>(null);
   const lastTick = useRef(0);
   const ctaFade = useRef(new Animated.Value(0)).current;
@@ -59,16 +68,22 @@ export function IntroScreen({ navigation }: Props) {
   useEffect(() => {
     let cancelled = false;
 
+    // Every probe catches its own failure. They used to share one Promise.all
+    // rejection handler, so a single unavailable API threw away the other
+    // answers — including the seen flag, the one thing that stops the replay.
+    // Each fallback is the conservative one: don't play.
     Promise.all([
-      AccessibilityInfo.isReduceMotionEnabled(),
-      AccessibilityInfo.isScreenReaderEnabled(),
-      AsyncStorage.getItem(SEEN_KEY).catch(() => null),
-    ]).then(([reduceMotion, screenReader, seen]) => {
-      if (!cancelled) setInstant(reduceMotion || screenReader || seen === '1');
-    }, () => {
-      // Can't read the preferences — animate rather than silently degrading the
-      // one moment this screen exists for.
-      if (!cancelled) setInstant(false);
+      hasSeenIntro(),
+      hasSession().catch(() => true),
+      AccessibilityInfo.isReduceMotionEnabled().catch(() => false),
+      AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
+    ]).then(([seen, signedIn, reduceMotion, screenReader]) => {
+      if (cancelled) return;
+      const play = !seen && !signedIn && !reduceMotion && !screenReader;
+      setInstant(!play);
+      // Claim the play up front. Writing the flag on completion is what let a
+      // relaunch mid-reveal start the whole thing over.
+      if (play) markIntroSeen();
     });
 
     // Reduced motion can be switched on mid-reveal (Control Center shortcut), so
@@ -113,7 +128,6 @@ export function IntroScreen({ navigation }: Props) {
         useNativeDriver: true,
       }).start();
     }
-    AsyncStorage.setItem(SEEN_KEY, '1').catch(() => {});
   }, [done, instant, ctaFade]);
 
   function skip() {
