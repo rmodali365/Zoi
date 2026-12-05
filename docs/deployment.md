@@ -51,6 +51,51 @@ building, not after.
 > `on_block_created`, `transfer_account_content`) plus the `delete-account` function.
 > Nothing on `main` is missing from prod.
 
+> **Update 2026-12-04 (earlier the same day):** the two promotions that preceded the one
+> above — prod went from `20260815000000` to `20261204000000` in two pushes.
+> `verify-schema.py prod` passed after each, and `push_config()` still returned both
+> columns non-null. Kept because the first one is the reason this file now says
+> "applied means applied to both projects".
+>
+> **1. `20261203000000_lock_down_public_reads`** (#92 items 1, 2, 5, 6). Backups first:
+> `prod-backup-20261204-pre-lockdown.json` (117 rows) plus a separate dump of
+> `experiences_backup_20260813` (27 rows) — that table is what the migration drops and
+> `backup-supabase.py` doesn't cover it. Re-probed on prod with the bundled anon key after
+> the push: `users?select=phone` → 42501, `follows` → `[]`, the backup table → PGRST205,
+> and an anon storage `list` on both buckets → `[]`, while the public object path still
+> serves images (200 `image/jpeg`) — the only storage path the app uses. Note the first
+> storage probe returned `400 headers must have required property 'authorization'`, which
+> is a malformed request and proves nothing; the real check needs a bearer token.
+>
+> **This one mattered because the fix had been sitting on dev only.** PR #93 wrote the
+> migration and applied it to dev; prod's ledger never got it, so prod went on serving
+> real phone numbers, the whole follow graph and the pre-refactor backup table to anyone
+> holding the anon key committed in `eas.json` — a public repo. **The lesson is the one
+> this file keeps relearning: "applied" means applied to both projects, and a fix verified
+> on dev is not a fix.** That is now three promotions in a row where drift was the actual
+> bug; the CI job in Part 3 is the fix for the pattern, not more diligence.
+>
+> It was also knowingly breaking for installed builds: revoking `select` on `users.phone`
+> means any build predating #93 — which still does `select('*')` on `users` — gets 42501
+> on its profile reads. Accepted deliberately (9 pre-launch test accounts, and the leak
+> was live), with the next production build as the fix.
+>
+> **2. `20261204000000_places_rate_limit_and_cache`** (#92 item 3), plus the `places`
+> function redeployed — and the function is the half that carries the `auth.getUser()`
+> check, so **the migration alone fixes nothing**. Prod already had
+> `GOOGLE_PLACES_API_KEY`, and the function's other three env vars are auto-injected, so
+> no new secrets. Verified by re-running the exploit from the issue: anon key only, no
+> account → **401** on both `autocomplete` and `details` (previously 200 with results),
+> and no Google call is billed because the rejection precedes it. Then the other
+> direction, which is the half that proves prod isn't simply broken: signed in as the
+> reviewer test number (`+14155550123` / `123456`) → `autocomplete` **200** with
+> suggestions. `places_usage` then held `autocomplete:1m = 1`, confirming the function
+> really is calling `places_rate_limit()` rather than the two merely coexisting.
+>
+> Worth repeating because the comment in the old function said otherwise: **`verify_jwt`
+> is not an authorization check.** It proves the token is signed, and the anon key is a
+> validly signed token that ships in the app bundle.
+
 > **Update 2026-09-25:** prod is now current through **`20260815000000_stop_kinds_and_city_keys`**
 > (#72 stop kinds + city grouping) and `places` was redeployed again — it had drifted back
 > to two versions behind, exactly as this doc predicted would keep happening without a CI
@@ -401,12 +446,14 @@ Two deliberate exclusions, so a future session doesn't "fix" them by pushing:
   `GET /v1/projects/<ref>/config/auth` on the Management API.
 - **Universal links**: served by the `zoisocial.com` Cloudflare Worker (`cloudflare/`),
   which is domain-level and so environment-independent — nothing per-project to
-  promote. The `link` Edge Function it replaced was deleted from both projects
-  (#92 item 13).
+  promote. The same Worker serves `/privacy` and `/support`, the two URLs App Store
+  Connect requires as listing fields. The `link` Edge Function it replaced was deleted
+  from both projects (#92 item 13).
 - **Storage**: both buckets (`experience-photos`, `avatars`) exist on prod with per-user
   folder RLS — verified, nothing to do.
 - ~~Drop `experiences_backup_20260813` from both databases once the refactor has
   shipped.~~ Done in `20261203000000_lock_down_public_reads` — it had RLS off and was
   world-readable to anon (issue #92 item 2). The JSON snapshot
-  (`prod-backup-20260813.sql.json`) remains the rollback net for that cutover; take a
-  fresh `scripts/backup-supabase.py prod` before promoting that migration.
+  (`prod-backup-20260813.sql.json`) remains the rollback net for that cutover. Promoted
+  to prod 2026-12-04; the 27 dropped rows were snapshotted first to
+  `prod-backup-20261204-experiences_backup_20260813.json` (gitignored, local only).

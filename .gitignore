@@ -28,3 +28,6 @@ supabase/.temp/
 # Python bytecode from scripts/
 __pycache__/
 *.pyc
+
+# wrangler build cache
+cloudflare/.wrangler/

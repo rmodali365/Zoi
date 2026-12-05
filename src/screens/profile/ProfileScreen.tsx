@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Alert,
-  Image, ActivityIndicator, RefreshControl,
+  Image, ActivityIndicator, RefreshControl, type ScrollViewInstance,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, NavigationProp } from '@react-navigation/native';
@@ -32,8 +32,10 @@ export function ProfileScreen({ navigation }: Props) {
   const queryClient = useQueryClient();
   const [uploading, setUploading] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
-  const tripsRef = useRef<ScrollView>(null);
+  // ScrollViewInstance, not ScrollView: as of RN 0.88 ScrollView is a function
+  // component, so the component type no longer describes what the ref holds.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const tripsRef = useRef<ScrollViewInstance>(null);
 
   // With caching the screen no longer remounts on focus, so scroll position would
   // persist. Reset it to the top (and the trips strip to the start) on blur.

@@ -8,3 +8,10 @@ compatibility_date = "2024-11-01"
 routes = [
   { pattern = "zoisocial.com/*", zone_name = "zoisocial.com" },
 ]
+
+# Lets worker.js `import` the privacy policy HTML as a string, so the hosted page is the
+# same file as docs/privacy-policy.html instead of a second copy pasted into the Worker.
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true

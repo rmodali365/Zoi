@@ -20,7 +20,10 @@ searching for "zoi", you won't find it.
 
 ## Stack
 
-- **Frontend:** React Native + Expo (SDK 54, RN 0.81), TypeScript (strict), iOS-first
+- **Frontend:** React Native + Expo (SDK 58, RN 0.88), TypeScript (strict), iOS-first.
+  The SDK tracks whatever Expo Go ships, since Expo Go only carries the current SDK and
+  can't be downgraded — so dev on a physical phone forces the upgrade. Bump with
+  `npx expo install expo@^<n>` then `npx expo install --fix`, and check `npx expo-doctor`.
 - **Backend:** Supabase — auth (phone OTP), Postgres (RLS), storage, Edge Functions
 - **Navigation:** React Navigation (native-stack + bottom-tabs); deep links via
   expo-linking (`zoi://user/<id>` → UserProfile in the Feed stack, see `navigation/index.tsx`)
@@ -37,6 +40,10 @@ searching for "zoi", you won't find it.
   is a ~10^10 keyspace, so a bare SHA-256 of one is not a secret.
 
 ## Running
+
+**Node 20+ is required** (SDK 58 / RN 0.88). `/usr/local/bin/node` on this machine is
+v16, so a bare `npm install` fails with nothing but `tsc: command not found` afterwards —
+select a modern one first: `nvm use 22`.
 
 ```sh
 npx expo start          # dev server
