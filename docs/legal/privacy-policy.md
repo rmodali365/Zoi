@@ -26,8 +26,10 @@ by calculation, but because phone numbers are short and predictable it is not th
 anonymous — so we also limit how many lookups any one account can make, to stop the
 feature being used to test numbers in bulk.
 
-**Location (optional).** With your permission, Zoi uses your device location to help you
-find and tag places for your experiences and to display maps.
+**Places you search for.** When you tag a place on an experience or a trip stop, the
+text you type is sent to our server, which queries Google Places on our behalf and
+returns matching places. **Zoi does not request or collect your device location** — you
+find places by searching for them, and maps only display the places you picked.
 
 **Photos (optional).** If you add photos to an experience or set a profile picture, those
 images are uploaded to our storage and displayed in the app.
@@ -80,8 +82,9 @@ routine backups or logs before being overwritten.
 
 ## Your choices and rights
 
-- **Permissions.** Contacts, location, photos, and camera access are all optional and
-  controlled in your device Settings — you can grant or revoke them at any time.
+- **Permissions.** Contacts, photos, and camera access are all optional and controlled
+  in your device Settings — you can grant or revoke them at any time. Zoi does not ask
+  for location access at all.
 - **Edit your info.** You can update your name, handle, and profile photo in the app.
 - **Delete your account.** You can delete your account at any time from inside the
   app: open your profile, tap the menu in the top right, and choose **Delete account**.
