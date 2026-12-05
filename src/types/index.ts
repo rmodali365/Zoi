@@ -191,11 +191,20 @@ export type RootStackParamList = {
   App: undefined;
 };
 
+// Onboarding (#109): Intro absorbed the old Welcome screen, and the two steps
+// after SetupProfile live here rather than in the App stack — they run while the
+// user is authenticated but before setProfileComplete flips the root navigator.
+// Step numbers for <StepDots> are in src/screens/auth/steps.ts, not in params:
+// nothing reads them off the route.
 export type AuthStackParamList = {
-  Welcome: undefined;
+  Intro: undefined;
   PhoneAuth: undefined;
-  VerifyOtp: { phone: string };
+  // cooldownUntil carries PhoneAuth's resend countdown forward, so arriving here
+  // isn't a free second SMS.
+  VerifyOtp: { phone: string; cooldownUntil?: number };
   SetupProfile: { phone: string };
+  FindFriends: undefined;
+  NotificationPermission: undefined;
 };
 
 export type AppTabParamList = {

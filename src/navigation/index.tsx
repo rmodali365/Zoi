@@ -9,7 +9,7 @@ import { supabase } from '@/lib/supabase';
 import { queryClient } from '@/lib/queryClient';
 import { RootStackParamList } from '@/types';
 import { AuthContext } from '@/contexts/AuthContext';
-import { registerForPush, onPushTapped, PushTarget } from '@/lib/push';
+import { registerPushIfGranted, onPushTapped, PushTarget } from '@/lib/push';
 import { qk } from '@/lib/queryKeys';
 import { SplashScreen } from '@/components/SplashScreen';
 import { AuthNavigator } from './AuthNavigator';
@@ -188,13 +188,21 @@ export function RootNavigator() {
     setAttempt((n) => n + 1);
   }
 
-  // Register this device once the user is fully signed in — a token is useless
-  // before there's an account to attach it to. Declining the permission is a
-  // valid outcome, so failures here stay silent.
+  // Keep this device's push token current once the user is fully signed in — a
+  // token is useless before there's an account to attach it to.
+  //
+  // registerPushIfGranted(), NOT registerForPush(): this effect runs the frame
+  // the Feed mounts, and asking here meant the iOS system dialog appeared with
+  // no reason given, immediately after a form — the lowest-grant-rate moment
+  // available, and iOS only lets you ask once (#109). The ask now lives behind
+  // an explicit tap on NotificationPermissionScreen; this call only refreshes a
+  // token the user has already agreed to, and prompts nobody.
+  //
+  // Declining the permission is a valid outcome, so failures here stay silent.
   const signedIn = !!session && profileComplete;
   useEffect(() => {
     if (!signedIn) return;
-    registerForPush().catch(() => {});
+    registerPushIfGranted().catch(() => {});
     return onPushTapped(openPushTarget);
   }, [signedIn]);
 

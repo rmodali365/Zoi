@@ -10,6 +10,18 @@ export async function getMyUserId(): Promise<string | null> {
   return user?.id ?? null;
 }
 
+// Is there a stored session at all? Unlike getMyUserId(), which calls getUser()
+// and makes a network round trip, this is a LOCAL read of the persisted session
+// (SecureStore) — cheap enough to gate a first render on.
+//
+// IntroScreen uses it to tell a brand-new registration from someone relaunching
+// mid-signup: the Auth stack mounts for both (no profile row either way), but
+// only the first has never had a session.
+export async function hasSession(): Promise<boolean> {
+  const { data: { session } } = await supabase.auth.getSession();
+  return !!session;
+}
+
 // Send a phone OTP. Throws on failure so the caller can surface the message.
 export async function sendOtp(phone: string): Promise<void> {
   const { error } = await supabase.auth.signInWithOtp({ phone });

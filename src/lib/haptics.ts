@@ -19,4 +19,9 @@ export const haptics = {
   error: () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error),
   // Light confirmation for social taps: save/unsave, follow/unfollow, copy stop.
   lightTap: () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light),
+  // One character revealing in the intro blurb's typewriter. Softest impact
+  // available — these fire in a rapid sequence, so anything heavier reads as a
+  // buzz rather than as texture. The *reveal* rate and the *tick* rate are
+  // deliberately not the same thing: see IntroScreen's TICK_MIN_GAP_MS.
+  typeTick: () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft),
 };
