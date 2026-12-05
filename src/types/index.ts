@@ -268,6 +268,7 @@ export type ProfileStackParamList = {
   UserProfile: { userId: string };
   FollowList: { userId: string; mode: 'followers' | 'following' };
   EditProfile: undefined;
+  BlockedAccounts: undefined;
   ExperienceDetail: { experienceId: string };
   EditExperience: { experienceId: string };
 };

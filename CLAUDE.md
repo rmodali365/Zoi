@@ -68,7 +68,7 @@ index.js                    # registerRootComponent(App)
 src/
   lib/                      # data layer — screens NEVER touch supabase directly
     supabase.ts             # Supabase client (SecureStore session persistence)
-    auth.ts                 # getMyUserId, sendOtp, verifyOtp, signOut
+    auth.ts                 # getMyUserId, sendOtp, verifyOtp, signOut, deleteAccount
     me.ts                   # current user's experiences/trips/profile (shared qk cache)
     users.ts                # profile CRUD, handle validation, avatar update
     experiences.ts          # the SHARED half: getExperience, createExperience,
@@ -87,6 +87,7 @@ src/
     experienceParticipants.ts # who's on an experience: invite/accept/decline/remove
     tripMembers.ts          # collaborative trips: roster, invite/accept/decline, leave/remove,
                             #   joined-trip ids (feeds getMyTrips + the feed)
+    safety.ts               # block/unblock + blocked list (via blocked_profiles RPC), file reports
     saves.ts                # Wishlist (want-to-do): save/unsave, getSavedIds, saved list w/ authors,
                             #   getSaveCounts (aggregate-only, via save_counts definer fn)
     notifications.ts        # in-app activity: follow/save events (written by DB triggers)
@@ -110,6 +111,7 @@ src/
     SuggestedUsers.tsx      # horizontal user cards w/ Follow ("Suggested for you")
     LocationSearch.tsx      # debounced Places autocomplete + select
     TripPickerSheet.tsx     # "Add to which trip?" sheet -> addStopFromPlace (Wishlist "+")
+    ReportSheet.tsx         # pick a reason (+ optional detail) -> reports row; UserProfile + detail
     README.md               # design-system usage guide
   constants/
     theme.ts                # COLORS / SPACING / RADIUS / FONT design tokens
@@ -137,6 +139,7 @@ src/
     profile/ProfileScreen.tsx     # own profile: avatar, counts, share, trips strip, ranked list
     profile/UserProfileScreen.tsx # someone else's profile (follow, browse trips/experiences)
     profile/FollowListScreen.tsx  # followers / following list
+    profile/BlockedAccountsScreen.tsx # unblock list (the only surface blocked users appear on)
     profile/EditProfileScreen.tsx # edit name/@handle/avatar (modal)
     profile/TripDetailScreen.tsx  # trip itinerary: city sections, map, owner add-stop (kind
                             #   picker + per-kind fields) / reorder / move-to-section
@@ -151,6 +154,9 @@ supabase/
                             #   auth.getUser() + per-user rate limit + details cache)
     match-contacts/index.ts # phone-hash contact matching (auth.getUser() + per-user hash
                             #   budget; the lookup itself is match_contact_hashes() in the DB)
+    delete-account/index.ts # deletes the CALLER's own account (App Store 5.1.1(v)); takes no
+                            #   user id — identity comes from auth.getUser(). Hands off shared
+                            #   content first, then storage files, then auth.admin.deleteUser
     push/index.ts           # (verify_jwt=false, shared-secret) sends one notifications row
                             #   to the recipient's devices via the Expo Push API
 cloudflare/
@@ -223,6 +229,78 @@ survives for everyone else. DB triggers then clean up: the last ranking leaving 
 standalone post deletes it, and leaving a trip stop reverts it to `planned`. Only
 `created_by` can delete the post outright, which removes it for everyone — the detail
 screen says so and offers "just leave" instead.
+
+### Account deletion (App Store 5.1.1(v))
+
+Any app offering account creation must let the user delete it **from inside the app** —
+"email us" is a rejection. The entry point is the account drawer (`AccountDrawer`,
+profile → menu → Delete account), behind a two-step confirm.
+
+The work is in the `delete-account` Edge Function, because deleting an auth user and
+clearing a user's Storage folder both need the service role. It takes **no user id**:
+the account deleted is whoever `auth.getUser()` says the caller is, so there's no
+parameter to tamper with (same shape as `match-contacts`).
+
+**The subtle part is that deleting a user takes other people's content with it.** Every
+FK into `public.users` is `ON DELETE CASCADE`, including two that are *not* ownership:
+`experiences.created_by` (who first logged it — not an owner) and `trips.user_id` (a
+trip can have joined members). A plain delete would therefore destroy shared posts for
+everyone who ranked them — taking *their* rankings, their own content — and delete
+collaborative trips out from under their members.
+
+So `transfer_account_content()` (migration `20261204010000`, service-role only) runs
+**first** and hands off anything that outlives the user:
+- a collaborative trip they own → the longest-standing joined member, whose
+  `trip_members` row is then deleted (the owner never has one);
+- authorship of a post someone else ranked → that earliest other ranker;
+- authorship of a stop in a surviving trip → that trip's (possibly new) owner. This is
+  what saves **planned** stops, which have no rankings at all by definition.
+
+It reassigns rather than nulling `created_by`, so the column stays non-null and no card,
+row or embed needs a "deleted user" case. Everything exclusively theirs then cascades
+away normally, and the existing `experience_rankings_cleanup` trigger prunes or
+re-plans whatever their departing rankings leave behind — the same path as
+`leaveExperience`, not a reimplementation of it.
+
+### Block and report (App Store 1.2)
+
+Guideline 1.2 requires a UGC app to offer reporting, blocking, a way to filter
+objectionable content, and a published contact. Zoi has public profiles, photos and
+free-text takes, so it's in scope.
+
+**Blocking is mutual and enforced in RLS** (migration `20261205200000`), not in the
+client. Client-side filtering would be decorative here: profiles, experiences and trips
+are readable by any authenticated user, so anyone could read the rows straight off
+PostgREST with the key from the app bundle. One definer predicate, `is_blocked(other)`,
+returns true when *either* side has blocked the other, and every read policy ANDs it in
+— `users`, `experiences`, `trips`, `follows`, `notifications`.
+
+The split follows the data model: `experiences` is filtered by `created_by` (the shared
+half) and `experience_rankings` by each ranking's `user_id` (the personal half). So a
+shared outing a friend logged stays visible while the blocked person's ranking, photos
+and quick take drop out of it — hiding the whole post because one of several
+participants is blocked would delete your friend's content from your own feed.
+
+Two consequences worth knowing:
+- **`blocks` has no read path for the blocked party.** Listing who blocked you is itself
+  a harassment vector, so the policy only exposes rows where you're the blocker.
+- **The blocked list needs an RPC.** The profiles policy hides exactly the people you
+  blocked, so a normal select (or a PostgREST embed) returns nothing to render —
+  `blocked_profiles()` is a definer function scoped to `auth.uid()`'s own blocks, and
+  `BlockedAccountsScreen` is the one surface they appear on. Without it a block would be
+  permanent.
+
+A `blocks_sever_ties` trigger drops the follow in both directions plus any pending
+trip/experience invitations, so there's no window where a block is recorded while the
+follow still stands — and it's a trigger rather than client code because a follow
+surviving a block is a correctness bug.
+
+**Reports** (`reports`) are private to their reporter: insert-your-own and
+select-your-own, with no UPDATE or DELETE policy at all. The reported person can never
+see that they were reported or by whom, and a retractable report would make the
+moderation record worthless. The target is split across typed FK columns so each keeps
+referential integrity and a deleted target nulls out rather than dangling — the report
+survives the content, because the pattern of reports against an account is the signal.
 
 ### Collaborative trips (#67)
 A trip can have members: `trip_members (trip_id, user_id, status, invited_by)`. The

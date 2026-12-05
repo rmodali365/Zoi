@@ -6,7 +6,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { User } from '@/types';
-import { signOut } from '@/lib/auth';
+import { signOut, deleteAccount } from '@/lib/auth';
 import { shareProfile, openWebPage, PRIVACY_URL, SUPPORT_URL } from '@/lib/share';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
@@ -47,6 +47,7 @@ type Props = {
   onClose: () => void;
   // Navigation stays the screen's job — the drawer knows nothing about the stack.
   onEditProfile: () => void;
+  onBlockedAccounts: () => void;
 };
 
 // Everything account-level, in one right-edge drawer (#90): profile actions, the two
@@ -57,7 +58,7 @@ type Props = {
 // (not a dependency) and this is a menu, not a navigation surface. It's the same
 // shape as the app's other overlays: a <Modal transparent> over <SheetBackdrop>,
 // with an animated translateX panel.
-export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Props) {
+export function AccountDrawer({ visible, profile, onClose, onEditProfile, onBlockedAccounts }: Props) {
   // The panel is full-height under a translucent status bar, so its own content has to
   // clear the notch/dynamic island and the home indicator. Read the insets through the
   // hook rather than wrapping the body in <SafeAreaView>: the native view resolves its
@@ -128,6 +129,53 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
     });
   }
 
+  // Two steps on purpose. This is irreversible, it sits one row below Sign out, and
+  // the first alert is where the consequences are spelled out — a single "are you
+  // sure?" next to a red label is too easy to tap through by accident.
+  function handleDeleteAccount() {
+    close(() => {
+      Alert.alert(
+        'Delete account?',
+        'This permanently deletes your profile, your rankings, your photos and your '
+        + 'wishlist. Experiences and trips you shared with other people stay in their '
+        + 'lists. This cannot be undone.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => {
+              Alert.alert(
+                'Permanently delete?',
+                'Last chance — your account and its data will be gone for good.',
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete my account',
+                    style: 'destructive',
+                    onPress: async () => {
+                      try {
+                        // On success this signs out, and RootNavigator's
+                        // onAuthStateChange drops the app to the Auth stack.
+                        await deleteAccount();
+                      } catch {
+                        Alert.alert(
+                          'Could not delete your account',
+                          'Something went wrong and your account is unchanged. Check your '
+                          + 'connection and try again, or contact support from this menu.',
+                        );
+                      }
+                    },
+                  },
+                ],
+              );
+            },
+          },
+        ],
+      );
+    });
+  }
+
   function handleSignOut() {
     close(() => {
       Alert.alert('Sign out', 'Are you sure you want to sign out?', [
@@ -174,6 +222,12 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
                   )}
                 </View>
 
+                <View style={styles.group}>
+                  {/* The only way back from a block — the people on that list are
+                      invisible everywhere else in the app by design. */}
+                  <DrawerRow icon="ban-outline" label="Blocked accounts" onPress={() => close(onBlockedAccounts)} />
+                </View>
+
                 <View style={[styles.group, styles.linkGroup]}>
                   <DrawerRow icon="lock-closed-outline" label="Privacy Policy" onPress={() => openLink(PRIVACY_URL)} />
                   <DrawerRow icon="help-circle-outline" label="Support" onPress={() => openLink(SUPPORT_URL)} />
@@ -184,6 +238,9 @@ export function AccountDrawer({ visible, profile, onClose, onEditProfile }: Prop
 
                 <View style={styles.signOutGroup}>
                   <DrawerRow icon="log-out-outline" label="Sign out" onPress={handleSignOut} destructive />
+                  {/* Required by App Store Guideline 5.1.1(v): an app that offers
+                      account creation has to offer deletion from inside the app. */}
+                  <DrawerRow icon="trash-outline" label="Delete account" onPress={handleDeleteAccount} destructive />
                 </View>
               </View>
             </Animated.View>

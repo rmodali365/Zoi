@@ -5,6 +5,12 @@ verify_jwt = true
 
 [functions.match-contacts]
 verify_jwt = true
+
+# Deletes the caller's own account (App Store 5.1.1(v)). verify_jwt is true, but the
+# real gate is auth.getUser() inside the function — the anon key is itself a validly
+# signed JWT, so verify_jwt alone authorizes nothing (cf. #92 item 3).
+[functions.delete-account]
+verify_jwt = true
 # Called by the notifications_push DB trigger via pg_net, not by the app — there
 # is no user JWT. Authenticated instead by the x-push-secret shared secret.
 [functions.push]

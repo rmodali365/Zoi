@@ -23,6 +23,7 @@ import {
 import { qk } from '@/lib/queryKeys';
 import { describeError } from '@/lib/errors';
 import { AppText } from '@/components/ui/AppText';
+import { ReportSheet } from '@/components/ReportSheet';
 import { Avatar } from '@/components/ui/Avatar';
 import { AvatarStack } from '@/components/ui/AvatarStack';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
@@ -69,6 +70,7 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
   // "Mine" now means I have a ranking on this shared post — not that I own it.
   // Only the creator can delete the post; anyone on it can leave.
   const isMine = !!exp?.mine;
+  const [reporting, setReporting] = useState(false);
   const isCreator = !!exp && !!profile && exp.created_by === profile.id;
   const saved = !!exp && savedIds.has(exp.id);
   // An outing you were on is already yours, so it isn't want-to-do material: no
@@ -243,17 +245,32 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
             )}
           </View>
         ) : (
-          ranked && canSave && (
-            <TouchableOpacity onPress={() => toggleSave.mutate()} hitSlop={8} activeOpacity={0.7}>
-              <Ionicons
-                name={saved ? 'bookmark' : 'bookmark-outline'}
-                size={22}
-                color={saved ? COLORS.brand : COLORS.text}
-              />
+          // Someone else's outing: save it, or report it. Reporting content you don't
+          // own is required by App Store Guideline 1.2 — and there's nothing to report
+          // on your own post, which is why it only appears on this branch.
+          <View style={styles.ownerActions}>
+            {ranked && canSave && (
+              <TouchableOpacity onPress={() => toggleSave.mutate()} hitSlop={8} activeOpacity={0.7}>
+                <Ionicons
+                  name={saved ? 'bookmark' : 'bookmark-outline'}
+                  size={22}
+                  color={saved ? COLORS.brand : COLORS.text}
+                />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={() => setReporting(true)} hitSlop={8} activeOpacity={0.7} accessibilityLabel="Report this experience">
+              <Ionicons name="flag-outline" size={22} color={COLORS.textSecondary} />
             </TouchableOpacity>
-          )
+          </View>
         )}
       </View>
+
+      <ReportSheet
+        visible={reporting}
+        target={{ type: 'experience', experienceId }}
+        subject={experienceTitle(exp) || 'this experience'}
+        onClose={() => setReporting(false)}
+      />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {/* Photo carousel — everyone's, pooled */}

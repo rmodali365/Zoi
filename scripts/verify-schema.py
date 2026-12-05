@@ -123,6 +123,10 @@ LOCKED_RPCS = [
     ('push_allowed',
      b'{"p_actor":"00000000-0000-0000-0000-000000000000",'
      b'"p_recipient":"00000000-0000-0000-0000-000000000000"}'),
+    # Account-deletion hand-off. It reassigns content to third parties by design, so
+    # reachable as anon would let anyone rewrite authorship of other people's posts
+    # and transfer their trips away.
+    ('transfer_account_content', b'{"p_user":"00000000-0000-0000-0000-000000000000"}'),
 ]
 
 # Tables with NO client path at all: RLS on with no policies AND the default

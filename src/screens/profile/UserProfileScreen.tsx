@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View, StyleSheet, SafeAreaView, ScrollView, Image, TouchableOpacity, ActivityIndicator,
+  View, StyleSheet, SafeAreaView, ScrollView, Image, TouchableOpacity, ActivityIndicator, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -17,6 +17,8 @@ import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { FollowButton } from '@/components/ui/FollowButton';
+import { ReportSheet, ReportTarget } from '@/components/ReportSheet';
+import { blockUser } from '@/lib/safety';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
 const TRIP_CARD = 140;
@@ -35,6 +37,7 @@ export function UserProfileScreen() {
   const [counts, setCounts] = useState({ followers: 0, following: 0 });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
+  const [reporting, setReporting] = useState(false);
   const [myId, setMyId] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
   const [followPending, setFollowPending] = useState(false);
@@ -110,16 +113,69 @@ export function UserProfileScreen() {
     );
   }
 
+  function openSafetyMenu() {
+    Alert.alert(profile?.name ?? 'This account', undefined, [
+      { text: 'Report account', onPress: () => setReporting(true) },
+      {
+        text: 'Block account',
+        style: 'destructive',
+        onPress: () => Alert.alert(
+          `Block ${profile?.name ?? 'this account'}?`,
+          'You won\u2019t see each other\u2019s profiles, experiences or trips, and you\u2019ll '
+          + 'both stop following each other. You can undo this from your account menu.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Block',
+              style: 'destructive',
+              onPress: async () => {
+                try {
+                  await blockUser(userId);
+                  // Everything on this screen is now invisible to us by RLS, so
+                  // staying here would show an empty profile. Drop back and refresh
+                  // the surfaces the block changes.
+                  queryClient.invalidateQueries({ queryKey: qk.feed });
+                  queryClient.invalidateQueries({ queryKey: qk.blockedUsers });
+                  queryClient.invalidateQueries({ queryKey: qk.blockedIds });
+                  navigation.goBack();
+                } catch {
+                  Alert.alert('Could not block', 'Check your connection and try again.');
+                }
+              },
+            },
+          ],
+        ),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={8}>
           <AppText variant="body" weight="medium" color={COLORS.accent}>‹ Back</AppText>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => shareProfile(userId, profile?.handle)} hitSlop={8}>
-          <Ionicons name="share-outline" size={22} color={COLORS.text} />
-        </TouchableOpacity>
+        <View style={styles.topBarActions}>
+          <TouchableOpacity onPress={() => shareProfile(userId, profile?.handle)} hitSlop={8}>
+            <Ionicons name="share-outline" size={22} color={COLORS.text} />
+          </TouchableOpacity>
+          {/* Report and block live behind one button rather than on the header, so the
+              profile still reads as a profile. Required by App Store Guideline 1.2. */}
+          {!!myId && myId !== userId && (
+            <TouchableOpacity onPress={openSafetyMenu} hitSlop={8} accessibilityLabel="More options">
+              <Ionicons name="ellipsis-horizontal" size={22} color={COLORS.text} />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
+
+      <ReportSheet
+        visible={reporting}
+        target={{ type: 'user', userId } as ReportTarget}
+        subject={profile?.name ?? 'this account'}
+        onClose={() => setReporting(false)}
+      />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {/* Header */}
@@ -230,6 +286,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: SPACING.xl, paddingVertical: SPACING.md,
   },
+  topBarActions: { flexDirection: 'row', alignItems: 'center', gap: SPACING.lg },
   scroll: { paddingBottom: SPACING.xxl },
   header: {
     flexDirection: 'row',
