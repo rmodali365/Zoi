@@ -21,6 +21,10 @@ Both live in the same org (`bwlexuautjzmwanwfohv`). The anon keys for each are i
 talks to prod whether or not prod's schema is ready for it. Check the schema before
 building, not after.
 
+**Signing in to dev** needs no real phone or SMS: the dev project maps a handful of
+`+1 415 555 01xx` numbers to fixed OTP codes. The numbers, the codes and what each test
+account is useful for are in [dev-accounts.md](dev-accounts.md) — dev only, never prod.
+
 ## Status: prod migrated 2026-08-13 ✅
 
 > **Update 2026-12-05:** prod is current through
