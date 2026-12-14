@@ -1,71 +1,71 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View, StyleSheet, TextInput, TouchableOpacity,
-  SafeAreaView, KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  SafeAreaView, KeyboardAvoidingView, Platform, ActivityIndicator,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
 import { sendOtp } from '@/lib/auth';
+import { haptics } from '@/lib/haptics';
+import { describeError, readFailureMessage } from '@/lib/errors';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
+import { useResendCooldown } from './useResendCooldown';
 
 type Props = {
   navigation: NativeStackNavigationProp<AuthStackParamList, 'PhoneAuth'>;
 };
 
-// Resend cooldown (#92 item 9). Every "Send code" tap is an SMS: free today only
-// because prod still uses Supabase test OTPs, and a real per-message cost the
-// moment Twilio is wired. The button used to be disabled only while the request
-// was in flight, so holding it down sent a message per tap — and this screen
-// stays mounted behind VerifyOtp, so going back and tapping again hits the same
-// path.
-//
-// This is a UX guard, not a security control: it lives in the client and a script
-// never loads it. The server-side half is Supabase Auth's own SMS rate limits
-// plus CAPTCHA (hCaptcha/Turnstile), which are dashboard settings and must be on
-// before Twilio goes live.
-const RESEND_COOLDOWN_MS = 45_000;
+// Phone entry. The first screen of the app for EVERYONE — new and returning —
+// and deliberately plain: which of the two this is cannot be known until the
+// OTP comes back, and asking the server beforehand would be a "is this number
+// registered?" oracle of exactly the kind #92 item 4 closed. No step dots for
+// the same reason: there is no signup to count the steps of yet.
 
 function formatPhone(raw: string): string {
   return raw.startsWith('+') ? raw : `+1${raw.replace(/\D/g, '')}`;
 }
 
+// Supabase Auth rejects a bad number with a usable message ("Invalid phone
+// number"), so show it; anything else is a transport failure and gets the shared
+// copy. Either way describeError goes to the log, per the repo's convention.
+function sendFailureMessage(err: unknown): string {
+  const message = (err as { message?: string } | null)?.message;
+  return message || readFailureMessage(err);
+}
+
 export function PhoneAuthScreen({ navigation }: Props) {
   const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
-  // Which number the last code went to, and when it stops being a resend. Scoped
-  // to the number so fixing a typo isn't punished with a 45-second wait.
+  const [error, setError] = useState<string | null>(null);
+  // Which number the last code went to. The cooldown is scoped to it so fixing a
+  // typo isn't punished with a 45-second wait.
   const [sentTo, setSentTo] = useState<string | null>(null);
-  const [cooldownUntil, setCooldownUntil] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-
-  // Self-rescheduling tick that stops once the cooldown lapses, so there's no
-  // interval running for the whole life of the screen.
-  useEffect(() => {
-    if (cooldownUntil <= now) return;
-    const t = setTimeout(() => setNow(Date.now()), 500);
-    return () => clearTimeout(t);
-  }, [cooldownUntil, now]);
+  const cooldown = useResendCooldown();
 
   const formatted = formatPhone(phone);
-  const secondsLeft = Math.max(0, Math.ceil((cooldownUntil - now) / 1000));
-  const cooling = secondsLeft > 0 && sentTo === formatted;
+  const cooling = cooldown.cooling && sentTo === formatted;
 
   async function handleSendOtp() {
+    haptics.lightTap();
+    setError(null);
     setLoading(true);
     try {
       await sendOtp(formatted);
-    } catch (e) {
-      Alert.alert('Error', e instanceof Error ? e.message : 'Could not send the code.');
+    } catch (err) {
+      haptics.error();
+      console.warn(`[PhoneAuth] send code failed: ${describeError(err)}`);
+      setError(sendFailureMessage(err));
       return;
     } finally {
       setLoading(false);
     }
     // Only a sent code starts the clock — a failure shouldn't lock the button.
+    const until = cooldown.start();
     setSentTo(formatted);
-    setCooldownUntil(Date.now() + RESEND_COOLDOWN_MS);
-    setNow(Date.now());
-    navigation.navigate('VerifyOtp', { phone: formatted });
+    // Hand the cooldown forward so VerifyOtp's resend continues this countdown
+    // rather than offering a free second SMS the moment it mounts.
+    navigation.navigate('VerifyOtp', { phone: formatted, cooldownUntil: until });
   }
 
   const disabled = !phone || loading || cooling;
@@ -76,35 +76,36 @@ export function PhoneAuthScreen({ navigation }: Props) {
         style={styles.inner}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <TouchableOpacity style={styles.back} onPress={() => navigation.goBack()}>
-          <AppText variant="body" color={COLORS.textSecondary}>← Back</AppText>
-        </TouchableOpacity>
-
         <View style={styles.content}>
           <AppText variant="display">What's your number?</AppText>
           <AppText variant="body" color={COLORS.textSecondary}>We'll text you a code to log in.</AppText>
 
           <TextInput
-            style={styles.input}
+            style={[styles.input, !!error && styles.inputError]}
             value={phone}
-            onChangeText={setPhone}
+            onChangeText={(text) => { setPhone(text); setError(null); }}
             placeholder="+1 (555) 000-0000"
             placeholderTextColor={COLORS.textMuted}
             keyboardType="phone-pad"
             autoFocus
           />
 
+          {!!error && (
+            <AppText variant="caption" color={COLORS.error} style={styles.error}>{error}</AppText>
+          )}
+
           <TouchableOpacity
             style={[styles.button, disabled && styles.buttonDisabled]}
             onPress={handleSendOtp}
             disabled={disabled}
             activeOpacity={0.8}
+            accessibilityRole="button"
           >
             {loading ? (
               <ActivityIndicator color={COLORS.background} />
             ) : (
               <AppText variant="body" weight="semibold" color={COLORS.background}>
-                {cooling ? `Resend in ${secondsLeft}s` : 'Send code'}
+                {cooling ? `Resend in ${cooldown.secondsLeft}s` : 'Send code'}
               </AppText>
             )}
           </TouchableOpacity>
@@ -114,6 +115,14 @@ export function PhoneAuthScreen({ navigation }: Props) {
               We just texted {formatted}. Enter that code, or wait to send a new one.
             </AppText>
           )}
+
+          {/* Moved here from the intro screen, which no longer comes first.
+              Verifying the code creates the auth user, so the agreement has to
+              be on screen before the code is sent — and this is the one screen
+              everybody passes through. */}
+          <AppText variant="footnote" style={styles.legal}>
+            By continuing you agree to our Terms of Service and Privacy Policy.
+          </AppText>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -123,7 +132,6 @@ export function PhoneAuthScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   inner: { flex: 1, paddingHorizontal: SPACING.xl },
-  back: { paddingTop: SPACING.md },
   content: { flex: 1, justifyContent: 'center', gap: SPACING.md },
   input: {
     borderWidth: 1.5,
@@ -136,6 +144,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     marginTop: SPACING.sm,
   },
+  inputError: { borderColor: COLORS.error },
+  error: { marginTop: -SPACING.sm },
   button: {
     backgroundColor: COLORS.brand,
     borderRadius: RADIUS.md,
@@ -145,4 +155,5 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: { opacity: 0.4 },
   hint: { textAlign: 'center' },
+  legal: { textAlign: 'center', lineHeight: 18, marginTop: SPACING.sm },
 });

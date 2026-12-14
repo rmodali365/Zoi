@@ -9,8 +9,16 @@ import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
 const CARD = 140;
 
-// onPressUser, when provided, opens a user's profile when their card is tapped.
-export function SuggestedUsers({ onPressUser }: { onPressUser?: (id: string) => void }) {
+type Props = {
+  // When provided, opens a user's profile when their card is tapped.
+  onPressUser?: (id: string) => void;
+  // Fired after a follow lands. The strip owns its own followed set, so this is
+  // how a host screen can react to one — onboarding's find-friends step uses it
+  // to know whether its primary button should read "Continue" or "Skip for now".
+  onFollowed?: (id: string) => void;
+};
+
+export function SuggestedUsers({ onPressUser, onFollowed }: Props) {
   const [users, setUsers] = useState<UserResult[]>([]);
   const [loading, setLoading] = useState(true);
   const [followed, setFollowed] = useState<Set<string>>(new Set());
@@ -29,6 +37,7 @@ export function SuggestedUsers({ onPressUser }: { onPressUser?: (id: string) => 
     try {
       await followUser(id);
       queryClient.invalidateQueries({ queryKey: qk.feed });
+      onFollowed?.(id);
     } catch {
       setFollowed((prev) => {
         const next = new Set(prev);

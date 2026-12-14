@@ -191,11 +191,29 @@ export type RootStackParamList = {
   App: undefined;
 };
 
+// Onboarding (#109). Two things to keep straight about the order here:
+//
+// - PhoneAuth is the entry point for EVERYONE, new or returning, and the four
+//   screens from Intro on are the registration sequence — reached only once
+//   VerifyOtp has established there's no profile row yet. Intro used to sit in
+//   front of PhoneAuth, which showed the pitch to returning users too.
+// - The registration screens run while the user is authenticated but before
+//   setProfileComplete flips the root navigator, which is why they're in this
+//   stack rather than the App one.
+//
+// Step numbers for <StepDots> are in src/screens/auth/steps.ts, not in params:
+// nothing reads them off the route.
 export type AuthStackParamList = {
-  Welcome: undefined;
   PhoneAuth: undefined;
-  VerifyOtp: { phone: string };
+  // cooldownUntil carries PhoneAuth's resend countdown forward, so arriving here
+  // isn't a free second SMS.
+  VerifyOtp: { phone: string; cooldownUntil?: number };
+  // phone is threaded through Intro to SetupProfile, which writes it onto the
+  // users row.
+  Intro: { phone: string };
   SetupProfile: { phone: string };
+  FindFriends: undefined;
+  NotificationPermission: undefined;
 };
 
 export type AppTabParamList = {

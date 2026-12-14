@@ -17,6 +17,9 @@ Consume **only** tokens. No domain knowledge.
   screen's normal content when a read fails. It exists so a failure can't be mistaken for an
   empty state: falling back to placeholder content makes a backend error look like a UI bug.
 - `SegmentedControl` — brand-accented segmented toggle.
+- `StepDots` — progress indicator for a multi-step flow (onboarding). `step` (1-based) and
+  `total` are passed per screen; the onboarding flow's numbers live in
+  `src/screens/auth/steps.ts` so adding a step can't leave six screens disagreeing.
 - `SheetBackdrop` — scrim + edge anchor for anything inside a `<Modal transparent>`.
   `anchor="bottom"` (default) is a bottom sheet and avoids the keyboard; `anchor="right"`
   is a full-height side drawer. Pass `onPressScrim` for tap-to-dismiss and `tintOpacity`
