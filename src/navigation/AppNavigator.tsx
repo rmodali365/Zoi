@@ -1,22 +1,14 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Ionicons } from '@expo/vector-icons';
 import { AppTabParamList } from '@/types';
 import { FeedNavigator } from '@/navigation/FeedNavigator';
 import { ExperiencesNavigator } from '@/navigation/ExperiencesNavigator';
 import { LogNavigator } from '@/navigation/LogNavigator';
 import { ProfileNavigator } from '@/navigation/ProfileNavigator';
+import { TabIcon } from '@/components/ui/TabIcon';
 import { COLORS } from '@/constants/theme';
 
 const Tab = createBottomTabNavigator<AppTabParamList>();
-
-// Icon name per tab — outline when inactive, filled when active.
-const ICONS: Record<keyof AppTabParamList, { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap }> = {
-  Feed: { active: 'people', inactive: 'people-outline' },
-  List: { active: 'list', inactive: 'list-outline' },
-  Log: { active: 'add-circle', inactive: 'add-circle-outline' },
-  Profile: { active: 'person-circle', inactive: 'person-circle-outline' },
-};
 
 export function AppNavigator() {
   return (
@@ -32,16 +24,12 @@ export function AppNavigator() {
         tabBarActiveTintColor: COLORS.text,
         tabBarInactiveTintColor: COLORS.textMuted,
         tabBarLabelStyle: { fontSize: 11, fontFamily: 'System' },
-        tabBarIcon: ({ focused, color, size }) => {
-          const icon = ICONS[route.name];
-          return (
-            <Ionicons
-              name={focused ? icon.active : icon.inactive}
-              size={size}
-              color={color}
-            />
-          );
-        },
+        // The custom set (src/components/ui/TabIcon.tsx) replaces Ionicons here. It
+        // takes `focused` as well as `color` because the design's icons mark selection
+        // with a small brand-coloured spark that fades in, not just a colour change.
+        tabBarIcon: ({ focused, color, size }) => (
+          <TabIcon route={route.name} focused={focused} color={color} size={size} />
+        ),
       })}
     >
       <Tab.Screen name="Feed" component={FeedNavigator} options={{ tabBarLabel: 'Feed' }} />

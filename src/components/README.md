@@ -17,6 +17,14 @@ Consume **only** tokens. No domain knowledge.
   screen's normal content when a read fails. It exists so a failure can't be mistaken for an
   empty state: falling back to placeholder content makes a backend error look like a UI bug.
 - `SegmentedControl` — brand-accented segmented toggle.
+- `ZoiMark` — the brand mark (SVG). `size`, plus `color` and `centerColor`, because the
+  mark sits on three grounds: the cream background, a white card, and the dark Log
+  button. `centerColor` should match whatever is behind it, so the hole at the centre
+  reads as negative space instead of a dot.
+- `TabIcon` — the custom bottom-tab icon set, one per route. Takes `focused` as well as
+  `color`: in this icon language selection is marked by a small brand-coloured spark
+  fading in, not only by tint. Don't reach for these outside the tab bar — they're drawn
+  against a 28-unit box at a fixed stroke weight and won't scale gracefully.
 - `SheetBackdrop` — scrim + edge anchor for anything inside a `<Modal transparent>`.
   `anchor="bottom"` (default) is a bottom sheet and avoids the keyboard; `anchor="right"`
   is a full-height side drawer. Pass `onPressScrim` for tap-to-dismiss and `tintOpacity`
