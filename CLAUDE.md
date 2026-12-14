@@ -706,8 +706,10 @@ were dead and dropped.
   `SUPABASE_ACCESS_TOKEN` for CLI work so the keychain stops prompting.
 - **Env vars** (`.env`, gitignored — see `.env.example`):
   `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, `EXPO_PUBLIC_GOOGLE_PLACES_API_KEY`.
-- **Auth testing:** SMS uses Supabase test OTPs (no Twilio yet). Test numbers are mapped
-  to code `123456` in the Supabase dashboard; add more there as needed.
+- **Auth testing:** SMS uses Supabase test OTPs (no Twilio yet). Dev maps a set of
+  `+1 415 555 01xx` numbers to fixed codes, each with a signed-up account —
+  **`docs/dev-accounts.md`** lists them and explains how to add more. The mapping is the
+  `sms_test_otp` Auth setting (dashboard / Management API), not anything in this repo.
 
 ## Status / what's next
 
