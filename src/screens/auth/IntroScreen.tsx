@@ -4,22 +4,32 @@ import {
   Animated, Easing, AccessibilityInfo,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RouteProp } from '@react-navigation/native';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
 import { ZoiMark } from '@/components/ui/ZoiMark';
-import { hasSession } from '@/lib/auth';
-import { hasSeenIntro, markIntroSeen } from '@/lib/introSeen';
+import { StepDots } from '@/components/ui/StepDots';
 import { haptics } from '@/lib/haptics';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
+import { ONBOARDING_STEPS } from './steps';
 
 type Props = {
   navigation: NativeStackNavigationProp<AuthStackParamList, 'Intro'>;
+  route: RouteProp<AuthStackParamList, 'Intro'>;
 };
 
 // The pitch, typed out (#109). This absorbed the old WelcomeScreen rather than
 // sitting in front of it: two near-empty screens back to back cost a tap and say
 // less than one does. The mark, wordmark and tagline are static; only the blurb
 // types.
+//
+// WHERE IT SITS: the first screen of registration, immediately after a verified
+// OTP comes back with no profile row — NOT in front of phone entry, which is
+// where it started and which showed the pitch to every returning user opening
+// the app. That placement also needed a persisted "seen" flag to stop it
+// replaying; this one needs nothing, because lacking a profile row is already a
+// once-per-account condition. The only way to see it twice is to abandon a
+// registration part-way and start another, which is still a registration.
 //
 // Copy is the product's actual differentiator — one ranked list, no stars, trips
 // as shareable itineraries — because nothing else in the app ever explains it.
@@ -38,29 +48,16 @@ const REVEAL_MS = 26;
 // skipped, so the rhythm follows the words.
 const TICK_MIN_GAP_MS = 58;
 
-// The reveal plays at most ONCE, and only for a brand-new registration. Two
-// independent gates, because the Auth stack mounts for more reasons than a fresh
-// signup (#114 review — it was replaying on every launch):
-//
-//   1. the persisted seen flag (lib/introSeen.ts), claimed the moment the reveal
-//      starts, so quitting part-way through doesn't buy a second play; and
-//   2. whether a session already exists — someone who verified an OTP and quit
-//      before finishing SetupProfile comes back into this same stack, and they
-//      are not a new user being pitched to.
-//
-// Neither alone is enough: the flag is per-install state that a reinstall clears,
-// and the session check says nothing about someone who opens the app repeatedly
-// without ever signing up.
-
 function isTickable(ch: string): boolean {
   return /[A-Za-z0-9]/.test(ch);
 }
 
-export function IntroScreen({ navigation }: Props) {
+export function IntroScreen({ navigation, route }: Props) {
+  const { phone } = route.params;
   // How many characters are visible.
   const [revealed, setRevealed] = useState(0);
-  // null = still deciding (the storage, session and accessibility reads are all
-  // async). true = show the whole blurb at once, with no ticks.
+  // null = still deciding (the accessibility reads are async). true = show the
+  // whole blurb at once, with no ticks.
   const [instant, setInstant] = useState<boolean | null>(null);
   const lastTick = useRef(0);
   const ctaFade = useRef(new Animated.Value(0)).current;
@@ -70,22 +67,15 @@ export function IntroScreen({ navigation }: Props) {
   useEffect(() => {
     let cancelled = false;
 
-    // Every probe catches its own failure. They used to share one Promise.all
-    // rejection handler, so a single unavailable API threw away the other
-    // answers — including the seen flag, the one thing that stops the replay.
-    // Each fallback is the conservative one: don't play.
+    // Each probe catches its own failure rather than sharing one rejection
+    // handler, where a single unavailable API would decide the question on its
+    // own. Falling back to false means an unreadable preference animates, which
+    // is the right way round: the reveal is the only reason this screen exists.
     Promise.all([
-      hasSeenIntro(),
-      hasSession().catch(() => true),
       AccessibilityInfo.isReduceMotionEnabled().catch(() => false),
       AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
-    ]).then(([seen, signedIn, reduceMotion, screenReader]) => {
-      if (cancelled) return;
-      const play = !seen && !signedIn && !reduceMotion && !screenReader;
-      setInstant(!play);
-      // Claim the play up front. Writing the flag on completion is what let a
-      // relaunch mid-reveal start the whole thing over.
-      if (play) markIntroSeen();
+    ]).then(([reduceMotion, screenReader]) => {
+      if (!cancelled) setInstant(reduceMotion || screenReader);
     });
 
     // Reduced motion can be switched on mid-reveal (Control Center shortcut), so
@@ -139,6 +129,10 @@ export function IntroScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <StepDots step={ONBOARDING_STEPS.intro} total={ONBOARDING_STEPS.total} />
+      </View>
+
       <View style={styles.content}>
         <View style={styles.hero}>
           {/* Same mark + wordmark pairing as the splash, at the size WelcomeScreen
@@ -181,15 +175,12 @@ export function IntroScreen({ navigation }: Props) {
         <Animated.View style={[styles.actions, { opacity: ctaFade }]} pointerEvents={done ? 'auto' : 'none'}>
           <TouchableOpacity
             style={styles.primaryButton}
-            onPress={() => { haptics.lightTap(); navigation.navigate('PhoneAuth'); }}
+            onPress={() => { haptics.lightTap(); navigation.navigate('SetupProfile', { phone }); }}
             activeOpacity={0.8}
             accessibilityRole="button"
           >
             <AppText variant="body" weight="semibold" color={COLORS.background}>Get started</AppText>
           </TouchableOpacity>
-          <AppText variant="footnote" style={styles.legal}>
-            By continuing you agree to our Terms of Service and Privacy Policy.
-          </AppText>
         </Animated.View>
       </View>
 
@@ -212,6 +203,7 @@ export function IntroScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
+  header: { alignItems: 'center', paddingTop: SPACING.md },
   content: {
     flex: 1,
     paddingHorizontal: SPACING.xl,
@@ -231,7 +223,6 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     alignItems: 'center',
   },
-  legal: { textAlign: 'center', lineHeight: 18 },
   skipLayer: {
     position: 'absolute',
     top: 0, left: 0, right: 0, bottom: 0,

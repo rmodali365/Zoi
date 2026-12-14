@@ -129,16 +129,17 @@ src/
   types/index.ts            # all shared types + navigation param lists
   navigation/
     index.tsx               # RootNavigator: session+profile -> App, else Auth; deep-link config
-    AuthNavigator.tsx       # Intro -> PhoneAuth -> VerifyOtp -> SetupProfile -> FindFriends
-                            #   -> NotificationPermission (the last two run signed-in; see Auth flow)
+    AuthNavigator.tsx       # PhoneAuth -> VerifyOtp, then (new users only) Intro ->
+                            #   SetupProfile -> FindFriends -> NotificationPermission
     AppNavigator.tsx        # bottom tabs (Ionicons): Feed / Experiences / Log / Profile
     FeedNavigator.tsx       # FeedHome, FindPeople (modal), Search, UserProfile, FollowList, TripDetail
     ExperiencesNavigator.tsx# ExperiencesHome (MyListScreen) + TripDetail
     LogNavigator.tsx        # LogHome, AddExperience, RankExperience, StartTrip
     ProfileNavigator.tsx    # ProfileHome, TripDetail, UserProfile, FollowList, EditProfile (modal)
   screens/
-    auth/                   # Intro (typewriter pitch), PhoneAuth, VerifyOtp, SetupProfile,
-                            #   FindFriends, NotificationPermission; steps.ts = StepDots numbers
+    auth/                   # PhoneAuth, VerifyOtp, then Intro (typewriter pitch),
+                            #   SetupProfile, FindFriends, NotificationPermission;
+                            #   steps.ts = StepDots numbers for the registration half
     feed/FeedScreen.tsx     # followed users' experiences; pull-to-refresh, save, Find friends,
                             #   activity bell (unread dot)
     feed/FindPeopleScreen.tsx  # search users by name/@handle, follow/unfollow, contacts matching + invite
@@ -181,22 +182,36 @@ cloudflare/
 Phone OTP via Supabase. `VerifyOtpScreen` keys off the **auth user** (1:1 with phone):
 existing profile row → straight into app; no profile row → the rest of onboarding.
 
-Six screens, with `<StepDots step total>` on the five that ask for something (`Intro` is
-the pitch, so it has no number — numbers live in `src/screens/auth/steps.ts`):
+**The stack has two halves, and the split is at OTP verification:**
 
 ```
-Intro  →  PhoneAuth [1]  →  VerifyOtp [2]  →  SetupProfile [3]  →  FindFriends [4]
-                                                     →  NotificationPermission [5]  →  Feed
+            everyone                      new users only  (StepDots 1..4)
+   ┌──────────────────────────┐   ┌──────────────────────────────────────────────┐
+   PhoneAuth  →  VerifyOtp  →  ·  Intro [1] → SetupProfile [2] → FindFriends [3]
+                               │                      → NotificationPermission [4] → Feed
+                               └→ (profile exists) RootNavigator swaps to App
 ```
 
-Two things about this are easy to get wrong (#109):
+`PhoneAuth` is the first route for **everyone**, new or returning, and carries no step
+dots: until the OTP comes back there is no way to know whether a registration is
+happening, so a progress bar there told a returning user two taps from the Feed that they
+were on step 1 of 5. Numbers for the four registration screens live in
+`src/screens/auth/steps.ts`.
 
-- **`setProfileComplete(true)` is NOT called by `SetupProfile` any more.** It swaps the
-  whole root stack to `App`, and the two steps after profile creation live in the *Auth*
-  stack — they run authenticated, with the `users` row already written (follows need it),
-  but before the app mounts. `NotificationPermissionScreen` is what ends signup, for both
-  "Turn on notifications" and "Not now". A returning user never sees either screen: their
-  profile already exists, so `RootNavigator`'s `onAuthStateChange` switches stacks at OTP.
+**Do not add a pre-OTP "is this number registered?" check** to pick the branch earlier.
+That is exactly the phone-number oracle #92 item 4 closed (see *Conventions* on
+`search_users`), and `users.phone` is locked down by column grants specifically to prevent
+it. `hasProfile` from `verifyOtp()` is the signal, and it is only knowable after the code
+is verified.
+
+Two more things that are easy to get wrong (#109):
+
+- **`setProfileComplete(true)` is NOT called by `SetupProfile`.** It swaps the whole root
+  stack to `App`, and the steps after profile creation live in the *Auth* stack — they run
+  authenticated, with the `users` row already written (follows need it), but before the app
+  mounts. `NotificationPermissionScreen` is what ends signup, for both "Turn on
+  notifications" and "Not now". A returning user never sees any of it: their profile
+  already exists, so `RootNavigator`'s `onAuthStateChange` switches stacks at OTP.
 - **The push permission is asked in exactly one place.** iOS allows the dialog **once**
   per install (`canAskAgain` goes false on a decline; the only recovery is Settings), so
   `navigation/index.tsx` calls `registerPushIfGranted()` — which never prompts and only
@@ -211,15 +226,14 @@ alphanumerics only) are deliberately separate: one impact per character coalesce
 audible buzz on the Taptic Engine. Reduced motion or an active screen reader render the
 blurb at once with no ticks.
 
-**The reveal plays at most once, and only for a brand-new registration** — it was
-replaying on every launch (#114 review). Two gates, because the Auth stack mounts for more
-reasons than a fresh signup: the seen flag in `lib/introSeen.ts`, claimed when the reveal
-*starts* (claiming it on completion let a force-quit mid-reveal buy a second play), and
-`hasSession()` — someone who verified an OTP and quit before finishing `SetupProfile` comes
-back into this same stack and is not a new user. The flag lives in **SecureStore, not
-AsyncStorage**: AsyncStorage is a dependency nothing else in the app uses, so the native
-module is only present in a build made after it was added, and the original `.catch(() =>
-null)` swallowed the rejection — the flag silently never persisted, with nothing in the log.
+**Its position in the stack is the whole trick.** It first shipped in front of `PhoneAuth`,
+which meant every returning user opening the app got the pitch, and it needed a persisted
+"seen" flag to stop replaying (#114 review — the flag was in AsyncStorage, a dependency
+nothing else uses, so the native module was missing from older builds and the swallowed
+rejection meant it never persisted). Sitting after OTP instead, it needs no persistence at
+all: *having no profile row* is already a once-per-account condition, so the gate is the
+same `hasProfile` the router uses. The only way to see it twice is to abandon a
+registration and start another — which is still a registration.
 
 Onboarding reports failures the way the rest of the app does — inline field errors plus
 `Banner` via `useBanner`, with `describeError`/`readFailureMessage` from `lib/errors.ts`.
