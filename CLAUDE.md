@@ -101,6 +101,7 @@ src/
     places.ts               # client wrapper for the `places` Edge Function
     storage.ts              # uploadExperiencePhotos() + uploadAvatar() — local URIs -> public URLs
     imageSize.ts            # measures remote photos' aspect ratios (Image.getSize + a cache)
+    photoEdit.ts            # rotatePhoto() — manual 90° turn on a local photo, pre-upload
     ranking.ts              # fractional-index helpers (used by BOTH rank_key and trip_position)
     dates.ts                # date-only ('YYYY-MM-DD') helpers: today/format/daysBetween (local time)
     queryClient.ts          # shared React Query client
@@ -117,6 +118,7 @@ src/
     TripPickerSheet.tsx     # "Add to which trip?" sheet -> addStopFromPlace (Wishlist "+")
     ReportSheet.tsx         # pick a reason (+ optional detail) -> reports row; UserProfile + detail
     PhotoStrip.tsx          # a post's photos, paged + sized to their own aspect (never cropped)
+    PhotoTray.tsx           # compose-time photo strip: tap = preview, ✕ = remove, ↻ = rotate
     PhotoViewer.tsx         # full-screen photo viewer: swipe between photos, pinch-zoom, pan
     README.md               # design-system usage guide
   constants/
@@ -709,6 +711,12 @@ with `jpegtran`) before dropping the segment, and `scripts/fix-photo-orientation
 repairs objects the earlier version damaged, reading the needed rotation out of the
 pre-strip originals. The **client** path was never affected: re-encoding through
 expo-image-manipulator applies the orientation on decode.
+
+**Orientation is still a manual control, not only an automatic one.** EXIF only helps a
+photo that carries it — a screenshot, a scan or anything re-saved by another app often
+has none — so `PhotoTray` offers a rotate button per thumbnail while composing
+(`lib/photoEdit.ts`). It writes a new local file rather than editing in place, which is
+also what keeps `lib/imageSize.ts`'s per-URI aspect cache honest.
 
 **Nothing stores a photo's dimensions.** `experience_rankings.photos` is a bare array of
 URLs, so a renderer that wants a photo's real shape has to measure it (`lib/imageSize.ts`,

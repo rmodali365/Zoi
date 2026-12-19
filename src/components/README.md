@@ -47,6 +47,11 @@ Composed from primitives; know about app entities.
   it replaced was quietly cutting a third off a 4:3 photo and most of a tall portrait.
   Thumbnails and cover art (`Avatar`, `TripCard`, `TripFeedCard`) deliberately still crop:
   filling a square is correct there.
+- `PhotoTray` — the photos attached to a post while composing it (`AddExperienceScreen`).
+  Tap a thumbnail to preview it in `PhotoViewer`, ✕ to remove, ↻ to rotate it a quarter
+  turn (`lib/photoEdit`). Each action is its own target: the thumbnail used to be one
+  Pressable wired to remove, with the ✕ painted on as decoration, so tapping a photo to
+  look at it deleted it.
 - `PhotoViewer` — full-screen photo viewer (swipe between a post's photos, pinch to zoom,
   pan while zoomed, tap or ✕ to close). Pass `onPressPhoto` on a `PhotoStrip` to open it.
   Like `AccountDrawer` it carries its own `GestureHandlerRootView` inside the `<Modal>` —

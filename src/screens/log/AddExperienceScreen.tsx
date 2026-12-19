@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, StyleSheet, TextInput, TouchableOpacity, SafeAreaView,
-  ScrollView, Image, Alert, ActivityIndicator,
+  Alert, ActivityIndicator,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,6 +13,7 @@ import { experienceLocations } from '@/lib/experienceDisplay';
 import { UserResult } from '@/lib/follows';
 import { getOtherParticipants } from '@/lib/experienceParticipants';
 import { LocationSearch } from '@/components/LocationSearch';
+import { PhotoTray } from '@/components/PhotoTray';
 import { PeoplePickerSheet } from '@/components/PeoplePickerSheet';
 import { AppText } from '@/components/ui/AppText';
 import { AvatarStack } from '@/components/ui/AvatarStack';
@@ -144,6 +145,13 @@ function ExperienceForm({ navigation, mode, presetTripId = null, experienceId }:
 
   function removePhoto(uri: string) {
     setPhotos((prev) => prev.filter((p) => p !== uri));
+  }
+
+  // A rotate writes a new file rather than editing in place, so the old URI is
+  // swapped for the new one where it stands — the order photos were added in is
+  // the order they're posted in, and rotating shouldn't shuffle that.
+  function replacePhoto(uri: string, next: string) {
+    setPhotos((prev) => prev.map((p) => (p === uri ? next : p)));
   }
 
   function toggleTag(tag: Tag) {
@@ -350,21 +358,13 @@ function ExperienceForm({ navigation, mode, presetTripId = null, experienceId }:
         {/* Photos */}
         <View style={styles.field}>
           <AppText variant="caption" weight="medium" color={COLORS.textSecondary} style={styles.label}>Photos ({photos.length}/{MAX_PHOTOS})</AppText>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoRow}>
-            {photos.map((uri) => (
-              <TouchableOpacity key={uri} onPress={() => removePhoto(uri)} activeOpacity={0.8}>
-                <Image source={{ uri }} style={styles.photo} />
-                <View style={styles.photoRemove}>
-                  <AppText style={styles.photoRemoveText}>×</AppText>
-                </View>
-              </TouchableOpacity>
-            ))}
-            {photos.length < MAX_PHOTOS && (
-              <TouchableOpacity style={styles.addPhoto} onPress={pickPhotos} activeOpacity={0.7}>
-                <AppText style={styles.addPhotoText}>+</AppText>
-              </TouchableOpacity>
-            )}
-          </ScrollView>
+          <PhotoTray
+            uris={photos}
+            canAdd={photos.length < MAX_PHOTOS}
+            onAdd={pickPhotos}
+            onRemove={removePhoto}
+            onReplace={replacePhoto}
+          />
         </View>
 
         {/* Quick take */}
@@ -484,21 +484,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md, paddingVertical: 12, backgroundColor: COLORS.surface,
   },
   locInfo: { flex: 1 },
-  photoRow: { gap: SPACING.sm, paddingVertical: 2 },
-  photo: { width: 88, height: 88, borderRadius: RADIUS.md, backgroundColor: COLORS.border },
-  photoRemove: {
-    position: 'absolute', top: -6, right: -6,
-    width: 22, height: 22, borderRadius: 11,
-    backgroundColor: COLORS.text,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  photoRemoveText: { color: COLORS.background, fontSize: 16, lineHeight: 18 },
-  addPhoto: {
-    width: 88, height: 88, borderRadius: RADIUS.md,
-    borderWidth: 1.5, borderColor: COLORS.border, borderStyle: 'dashed',
-    alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.surface,
-  },
-  addPhotoText: { fontSize: 32, color: COLORS.textMuted, fontWeight: '300' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm },
   tripBanner: {
     backgroundColor: COLORS.accentLight,
