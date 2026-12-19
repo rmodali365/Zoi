@@ -1,13 +1,18 @@
 import React from 'react';
-import { View, StyleSheet, Image, TouchableOpacity, ScrollView, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FeedItem } from '@/lib/feed';
 import { experienceTitle, localityLabel, sentimentEmoji, sentimentLabel } from '@/lib/experienceDisplay';
 import { TAG_LABELS } from '@/constants/experiences';
+import { PhotoStrip } from '@/components/PhotoStrip';
 import { AppText } from '@/components/ui/AppText';
 import { Avatar } from '@/components/ui/Avatar';
 import { AvatarStack } from '@/components/ui/AvatarStack';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
+
+// Height of the photo box until the photos report their own shape. Matches what
+// the card used to be fixed at, so an unmeasured card looks the way it always did.
+const PHOTO_FALLBACK_HEIGHT = 220;
 
 function timeAgo(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -101,16 +106,9 @@ export function ExperienceCard({ item, onPress, onPressAuthor, saved = false, on
         )}
       </TouchableOpacity>
 
-      {/* Photos */}
-      {photos.length === 1 ? (
-        <Image source={{ uri: photos[0] }} style={styles.photo} />
-      ) : photos.length > 1 ? (
-        <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
-          {photos.map((uri) => (
-            <Image key={uri} source={{ uri }} style={[styles.photo, { width: cardWidth }]} />
-          ))}
-        </ScrollView>
-      ) : null}
+      {/* Photos. No onPressPhoto: a tap anywhere on a feed card opens the post,
+          and the full-screen viewer lives on the detail screen. */}
+      <PhotoStrip uris={photos} width={cardWidth} fallbackHeight={PHOTO_FALLBACK_HEIGHT} />
 
       {/* Body */}
       <View style={styles.body}>
@@ -177,7 +175,6 @@ const styles = StyleSheet.create({
   },
   headInfo: { flex: 1 },
   saveBtn: { marginLeft: SPACING.sm },
-  photo: { width: '100%', height: 220, backgroundColor: COLORS.border },
   body: { padding: SPACING.md, gap: SPACING.xs },
   rankRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 2 },
   quote: { fontStyle: 'italic', lineHeight: 21, marginTop: SPACING.xs },

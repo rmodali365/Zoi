@@ -31,9 +31,12 @@ searching for "zoi", you won't find it.
 - **Maps:** react-native-maps — map view toggle on Experiences tab + trip itinerary map
 - **Location:** Google Places API (New), proxied through a Supabase Edge Function so the
   key stays server-side. Client calls `src/lib/places.ts`; never the Google API directly.
-- **Images:** expo-image-picker → uploaded to Supabase Storage via `src/lib/storage.ts`
-  (expo-file-system `File.bytes()`). Buckets: `experience-photos` (at log-save) and `avatars`
-  (profile pic). Both public, per-user folder RLS (`<uid>/...`).
+- **Images:** expo-image-picker → uploaded to Supabase Storage via `src/lib/storage.ts`,
+  which **re-encodes before upload** (expo-image-manipulator) — that is what strips EXIF
+  (#108) and what bakes the orientation tag into the pixels. Buckets: `experience-photos`
+  (at log-save) and `avatars` (profile pic). Both public, per-user folder RLS (`<uid>/...`).
+  Rendering goes through `PhotoStrip` / `PhotoViewer`, never a fixed-height `<Image>` — see
+  *Photos* below.
 - **Contacts:** expo-contacts + expo-crypto — phone numbers are SHA-256 hashed on device
   and matched by the `match-contacts` Edge Function (raw numbers never leave the phone).
   The server side is metered and peppered — see *Edge Functions* — because a phone number
@@ -97,6 +100,7 @@ src/
     share.ts                # shareProfile() — share sheet w/ an https zoisocial.com link
     places.ts               # client wrapper for the `places` Edge Function
     storage.ts              # uploadExperiencePhotos() + uploadAvatar() — local URIs -> public URLs
+    imageSize.ts            # measures remote photos' aspect ratios (Image.getSize + a cache)
     ranking.ts              # fractional-index helpers (used by BOTH rank_key and trip_position)
     dates.ts                # date-only ('YYYY-MM-DD') helpers: today/format/daysBetween (local time)
     queryClient.ts          # shared React Query client
@@ -112,6 +116,8 @@ src/
     LocationSearch.tsx      # debounced Places autocomplete + select
     TripPickerSheet.tsx     # "Add to which trip?" sheet -> addStopFromPlace (Wishlist "+")
     ReportSheet.tsx         # pick a reason (+ optional detail) -> reports row; UserProfile + detail
+    PhotoStrip.tsx          # a post's photos, paged + sized to their own aspect (never cropped)
+    PhotoViewer.tsx         # full-screen photo viewer: swipe between photos, pinch-zoom, pan
     README.md               # design-system usage guide
   constants/
     theme.ts                # COLORS / SPACING / RADIUS / FONT design tokens
@@ -688,6 +694,28 @@ Debugging without a device still works: `select content from net._http_response 
 desc` shows what the Edge Function returned. `{"skipped":"no devices"}` means the chain is
 fine and nothing is registered; `{"sent":N,"pruned":M}` means Expo accepted N and M tokens
 were dead and dropped.
+
+## Photos
+
+Two things here cost real data and are easy to redo, so they are written down.
+
+**EXIF Orientation is not metadata.** A phone writes its sensor buffer as-is and records
+how the phone was held, so a portrait iPhone photo is *landscape pixels* plus
+`Orientation=6`. Anything that removes EXIF without first applying that rotation to the
+pixels leaves the photo a quarter turn out, permanently and unrecoverably — the tag was
+the only record of which way was up. `scripts/strip-exif.py` did exactly that on its first
+run and turned 14 of 21 prod photos sideways; it now bakes the rotation in (losslessly,
+with `jpegtran`) before dropping the segment, and `scripts/fix-photo-orientation.py`
+repairs objects the earlier version damaged, reading the needed rotation out of the
+pre-strip originals. The **client** path was never affected: re-encoding through
+expo-image-manipulator applies the orientation on decode.
+
+**Nothing stores a photo's dimensions.** `experience_rankings.photos` is a bare array of
+URLs, so a renderer that wants a photo's real shape has to measure it (`lib/imageSize.ts`,
+`Image.getSize` behind a process-wide cache). This is why photo surfaces used to be
+fixed-height boxes with `<Image>`'s default `cover` — which crops. Use `PhotoStrip` for
+anything where the photo is the content; keep `cover` only for thumbnails and cover art,
+where filling the box is the point.
 
 ## Project config & secrets
 

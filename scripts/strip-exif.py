@@ -10,6 +10,16 @@ JPEG is handled losslessly: EXIF lives in APP1 and friends, which are metadata-o
 marker segments, so dropping them leaves the compressed image data untouched. That is
 strictly better than re-encoding for photos already uploaded — no generation loss.
 
+With one exception, which the first run of this script got wrong and shipped. EXIF
+carries Orientation (tag 0x0112), and that field is not metadata *about* the picture —
+it is part of it. A phone writes its sensor buffer as-is and records how the phone was
+held, so a portrait iPhone photo is landscape pixels plus Orientation=6. Dropping APP1
+took the instruction and left the pixels, which turned 14 of 21 prod photos a quarter
+turn. `bake_orientation` below applies the rotation to the pixels first — also
+losslessly, via jpegtran — so the segment is only dropped once nothing in it matters.
+Objects already stripped by the earlier version are repaired by
+scripts/fix-photo-orientation.py.
+
 HEIC has no equivalent trick in the standard library, so those are converted to JPEG
 with `sips` (macOS) and then run through the same segment strip. That changes the file
 extension, so the URL stored in experience_rankings.photos / users.avatar_url has to
@@ -44,6 +54,19 @@ BUCKETS = ('experience-photos', 'avatars')
 STRIP_MARKERS = {0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8,
                  0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF, 0xFE}
 
+# EXIF Orientation -> the jpegtran transform that bakes it into the pixels. jpegtran
+# rotates clockwise, the same direction EXIF counts in, so 6 ("rotate 90 CW") maps
+# straight across. 1 is already upright and never reaches the table.
+ORIENT_TRANSFORMS = {
+    2: ['-flip', 'horizontal'],
+    3: ['-rotate', '180'],
+    4: ['-flip', 'vertical'],
+    5: ['-transpose'],
+    6: ['-rotate', '90'],
+    7: ['-transverse'],
+    8: ['-rotate', '270'],
+}
+
 
 def curl(args):
     r = subprocess.run(['curl', '-s', *args], capture_output=True)
@@ -76,6 +99,66 @@ def list_objects(ref, key, bucket):
         else:
             paths.append(entry['name'])
     return paths
+
+
+def read_orientation(data: bytes):
+    """The EXIF Orientation of a JPEG (tag 0x0112), or None when it has no tag."""
+    i = 2
+    while i < len(data) - 1:
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xDA:
+            return None
+        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7 or marker == 0x01:
+            i += 2
+            continue
+        length = int.from_bytes(data[i + 2:i + 4], 'big')
+        payload = data[i + 4:i + 2 + length]
+        i += 2 + length
+        if marker != 0xE1 or not payload.startswith(b'Exif\x00\x00'):
+            continue
+        tiff = payload[6:]
+        if len(tiff) < 8:
+            continue
+        endian = 'little' if tiff[:2] == b'II' else 'big' if tiff[:2] == b'MM' else None
+        if endian is None:
+            continue
+        u16 = lambda o: int.from_bytes(tiff[o:o + 2], endian)       # noqa: E731
+        u32 = lambda o: int.from_bytes(tiff[o:o + 4], endian)       # noqa: E731
+        ifd = u32(4)
+        if ifd + 2 > len(tiff):
+            continue
+        for n in range(u16(ifd)):
+            entry = ifd + 2 + n * 12
+            if entry + 12 > len(tiff):
+                break
+            if u16(entry) == 0x0112:
+                return u16(entry + 8)
+    return None
+
+
+def bake_orientation(data: bytes):
+    """Apply the EXIF rotation to the pixels. Returns (bytes, what_was_applied).
+
+    Run before stripping, because stripping is what makes the tag unrecoverable.
+    jpegtran transforms the DCT coefficients rather than re-decoding, so this costs
+    no image quality — only up to 15 pixels off one edge, where `-trim` drops the
+    partial blocks a frame that isn't MCU-aligned leaves behind.
+    """
+    orientation = read_orientation(data)
+    if orientation in (None, 1) or orientation not in ORIENT_TRANSFORMS:
+        return data, None
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = os.path.join(tmp, 'in.jpg'), os.path.join(tmp, 'out.jpg')
+        open(src, 'wb').write(data)
+        r = subprocess.run(
+            ['jpegtran', *ORIENT_TRANSFORMS[orientation], '-trim', '-copy', 'all',
+             '-outfile', dst, src],
+            capture_output=True)
+        if r.returncode != 0 or not os.path.exists(dst):
+            raise RuntimeError(f'jpegtran failed: {r.stderr.decode()[:200]}')
+        return open(dst, 'rb').read(), orientation
 
 
 def strip_jpeg(data: bytes):
@@ -212,7 +295,10 @@ def main():
                     stats['converted'] += 1
                     continue
                 try:
-                    new_bytes, _ = strip_jpeg(heic_to_jpeg(data))
+                    # sips copies the orientation tag across instead of applying it,
+                    # so a converted HEIC needs the same baking a JPEG does.
+                    baked, _ = bake_orientation(heic_to_jpeg(data))
+                    new_bytes, _ = strip_jpeg(baked)
                 except Exception as e:                      # noqa: BLE001
                     print(f'    FAILED: {e}')
                     stats['failed'] += 1
@@ -247,10 +333,17 @@ def main():
                 stats['converted'] += 1
                 continue
 
-            new_bytes, removed = strip_jpeg(data)
+            try:
+                baked, applied = bake_orientation(data)
+            except Exception as e:                      # noqa: BLE001
+                print(f'    FAILED to apply orientation: {e}')
+                stats['failed'] += 1
+                continue
+            new_bytes, removed = strip_jpeg(baked)
             saved = len(data) - len(new_bytes)
-            print(f'  strip      {bucket}/{path}  ({tag}, drop {",".join(removed) or "-"},'
-                  f' -{saved} bytes)' + ('' if apply else ' [dry run]'))
+            rotated = f', baked orientation={applied}' if applied else ''
+            print(f'  strip      {bucket}/{path}  ({tag}, drop {",".join(removed) or "-"}'
+                  f'{rotated}, -{saved} bytes)' + ('' if apply else ' [dry run]'))
             if not apply:
                 stats['stripped'] += 1
                 continue
