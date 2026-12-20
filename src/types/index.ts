@@ -197,9 +197,11 @@ export type RootStackParamList = {
 //   everyone who does gets the pitch before being asked for anything. It is NOT
 //   part of the new-vs-returning branch — that branch only decides what happens
 //   after the OTP.
-// - The three screens after SetupProfile run while the user is authenticated
-//   but before setProfileComplete flips the root navigator, which is why
-//   they're in this stack rather than the App one.
+// - Everything from Purpose on is the registration sequence, reached only when
+//   the OTP comes back with no profile row. Those screens run while the user is
+//   authenticated but before setProfileComplete flips the root navigator, which
+//   is why they're in this stack rather than the App one. InviteFriends is the
+//   one that ends signup.
 //
 // Step numbers for <StepDots> are in src/screens/auth/steps.ts, not in params:
 // nothing reads them off the route.
@@ -209,9 +211,13 @@ export type AuthStackParamList = {
   // cooldownUntil carries PhoneAuth's resend countdown forward, so arriving here
   // isn't a free second SMS.
   VerifyOtp: { phone: string; cooldownUntil?: number };
+  // phone is threaded through Purpose to SetupProfile, which writes it onto the
+  // users row.
+  Purpose: { phone: string };
   SetupProfile: { phone: string };
   FindFriends: undefined;
   NotificationPermission: undefined;
+  InviteFriends: undefined;
 };
 
 export type AppTabParamList = {

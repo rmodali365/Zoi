@@ -4,9 +4,11 @@ import { AuthStackParamList } from '@/types';
 import { IntroScreen } from '@/screens/auth/IntroScreen';
 import { PhoneAuthScreen } from '@/screens/auth/PhoneAuthScreen';
 import { VerifyOtpScreen } from '@/screens/auth/VerifyOtpScreen';
+import { PurposeScreen } from '@/screens/auth/PurposeScreen';
 import { SetupProfileScreen } from '@/screens/auth/SetupProfileScreen';
 import { FindFriendsScreen } from '@/screens/auth/FindFriendsScreen';
 import { NotificationPermissionScreen } from '@/screens/auth/NotificationPermissionScreen';
+import { InviteFriendsScreen } from '@/screens/auth/InviteFriendsScreen';
 
 const Stack = createNativeStackNavigator<AuthStackParamList>();
 
@@ -23,12 +25,14 @@ export function AuthNavigator() {
 
       {/* Registration only — reached from VerifyOtp when the verified user has
           no profile row. A returning user never sees any of it: RootNavigator
-          swaps the stack out from under them instead. All three run
-          authenticated; NotificationPermission ends signup — see
+          swaps the stack out from under them instead. All five run
+          authenticated; InviteFriends is the one that ends signup — see
           SetupProfileScreen. */}
+      <Stack.Screen name="Purpose" component={PurposeScreen} />
       <Stack.Screen name="SetupProfile" component={SetupProfileScreen} />
       <Stack.Screen name="FindFriends" component={FindFriendsScreen} />
       <Stack.Screen name="NotificationPermission" component={NotificationPermissionScreen} />
+      <Stack.Screen name="InviteFriends" component={InviteFriendsScreen} />
     </Stack.Navigator>
   );
 }

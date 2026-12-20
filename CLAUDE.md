@@ -130,15 +130,17 @@ src/
   navigation/
     index.tsx               # RootNavigator: session+profile -> App, else Auth; deep-link config
     AuthNavigator.tsx       # Intro -> PhoneAuth -> VerifyOtp, then (new users only)
-                            #   SetupProfile -> FindFriends -> NotificationPermission
+                            #   Purpose -> SetupProfile -> FindFriends ->
+                            #   NotificationPermission -> InviteFriends
     AppNavigator.tsx        # bottom tabs (Ionicons): Feed / Experiences / Log / Profile
     FeedNavigator.tsx       # FeedHome, FindPeople (modal), Search, UserProfile, FollowList, TripDetail
     ExperiencesNavigator.tsx# ExperiencesHome (MyListScreen) + TripDetail
     LogNavigator.tsx        # LogHome, AddExperience, RankExperience, StartTrip
     ProfileNavigator.tsx    # ProfileHome, TripDetail, UserProfile, FollowList, EditProfile (modal)
   screens/
-    auth/                   # Intro (typewriter pitch), PhoneAuth, VerifyOtp,
-                            #   SetupProfile, FindFriends, NotificationPermission;
+    auth/                   # Intro (short pitch) + PhoneAuth + VerifyOtp for everyone,
+                            #   then Purpose (longer pitch), SetupProfile, FindFriends,
+                            #   NotificationPermission, InviteFriends for new users;
                             #   steps.ts = StepDots numbers (Intro is unnumbered)
     feed/FeedScreen.tsx     # followed users' experiences; pull-to-refresh, save, Find friends,
                             #   activity bell (unread dot)
@@ -185,11 +187,12 @@ existing profile row → straight into app; no profile row → the rest of onboa
 **The stack splits at OTP verification, and `Intro` sits in front of the split:**
 
 ```
-              everyone                              new users only
-   ┌───────────────────────────────┐   ┌──────────────────────────────────────┐
-   Intro → PhoneAuth [1] → VerifyOtp [2] ·  SetupProfile [3] → FindFriends [4]
-                                        │        → NotificationPermission [5] → Feed
-                                        └→ (profile exists) RootNavigator swaps to App
+          everyone                            new users only
+   ┌──────────────────────────────┐  ┌──────────────────────────────────────────┐
+   Intro → PhoneAuth [1] → VerifyOtp [2] · Purpose [3] → SetupProfile [4] →
+                                       │   FindFriends [5] → Notifications [6] →
+                                       │   InviteFriends [7] → Feed
+                                       └→ (profile exists) RootNavigator swaps to App
 ```
 
 `Intro` is **unconditional**: everyone who reaches the Auth stack has no session, and
@@ -210,15 +213,39 @@ Two more things that are easy to get wrong (#109):
 - **`setProfileComplete(true)` is NOT called by `SetupProfile`.** It swaps the whole root
   stack to `App`, and the steps after profile creation live in the *Auth* stack — they run
   authenticated, with the `users` row already written (follows need it), but before the app
-  mounts. `NotificationPermissionScreen` is what ends signup, for both "Turn on
-  notifications" and "Not now". A returning user never sees any of it: their profile
-  already exists, so `RootNavigator`'s `onAuthStateChange` switches stacks at OTP.
+  mounts. **`InviteFriendsScreen` is what ends signup**, and it is the only caller of
+  `setProfileComplete` in the whole flow. A returning user never sees any of it: their
+  profile already exists, so `RootNavigator`'s `onAuthStateChange` switches stacks at OTP.
+- **Every registration step is skippable and none of them can fail fatally.** The photo on
+  `SetupProfile` is optional (it only blocks Continue while an upload is in flight, so a
+  picture just chosen isn't silently dropped), `FindFriends` says "Skip for now" until
+  something is followed, "Not now" on notifications calls nothing at all, and
+  `InviteFriends` offers "Maybe later". Nothing between a verified code and the Feed is a
+  gate.
 - **The push permission is asked in exactly one place.** iOS allows the dialog **once**
   per install (`canAskAgain` goes false on a decline; the only recovery is Settings), so
   `navigation/index.tsx` calls `registerPushIfGranted()` — which never prompts and only
   keeps an already-granted token current — and `registerForPush()`, the one that asks, is
   reached solely by an explicit tap on the pre-permission screen. Don't move the ask back
   onto launch.
+
+**Two pitch screens, not one.** `Intro` is the short hook (~137 chars) that everyone
+signed out sees; `Purpose` is the longer version (~206 chars at a slightly quicker
+22ms/char) shown only to a brand-new registration, right after the OTP, and it's where the
+"share your experiences" half of the positioning gets said. Both drive the same reveal:
+`useTypewriter` + `<TypewriterText>` in `components/ui/Typewriter.tsx` own the timing, the
+tick throttle, the accessibility handling, tap-to-skip and the CTA fade, so the two can't
+drift apart.
+
+`FindFriendsScreen` lists **everyone** — `getSuggestedUsers()` skips its
+friends-of-friends pass when you follow nobody, which leaves the newest accounts, and that
+is the right answer for a cold start. Contacts matching (`findContactsOnZoi`) is wired into
+FindPeople inside the app but deliberately **not** surfaced during onboarding: it opens the
+iOS contacts dialog one screen before the notifications dialog, and two system prompts in
+three screens loses both. Contact-driven invites are #76. `InviteFriendsScreen` is the
+counterpart for people *not* on Zoi yet — `shareInvite()` in `lib/share.ts`, the same
+zoisocial.com Universal Link as `shareProfile` with invite-flavoured copy, because no
+generic app-invite link exists yet.
 
 `IntroScreen` absorbed the old `WelcomeScreen` (deleted, along with `Welcome` in
 `AuthStackParamList`) and types the product's pitch out character by character with

@@ -26,6 +26,26 @@ export async function shareProfile(userId: string, handle: string | null | undef
   }
 }
 
+// Invite someone who ISN'T on Zoi yet — the last step of onboarding.
+//
+// Same https link as shareProfile, because there is no generic app-invite link:
+// the Cloudflare Worker's landing page is already a get-the-app fallback for
+// anyone without the app, so a profile URL works as an invite today. The copy is
+// what differs — "see what @x is into" reads as a recommendation, not as an
+// invitation to join. Proper contact-based invites are #76; this is a first step
+// toward that, not the feature.
+export async function shareInvite(userId: string): Promise<void> {
+  const url = webProfileUrl(userId);
+  try {
+    await Share.share({
+      message: `I'm ranking everything I do on Zoi — no stars, just an order. Come start your list: ${url}`,
+      url,
+    });
+  } catch {
+    // User dismissed the sheet or sharing failed — nothing to do.
+  }
+}
+
 // Account-level pages on zoisocial.com, linked from the profile account drawer (#90).
 // Both are App Store review gates (a reviewer has to be able to find the privacy policy
 // and a support contact), so they sit next to the other zoisocial.com URLs rather than

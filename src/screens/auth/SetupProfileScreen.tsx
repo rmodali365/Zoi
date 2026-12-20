@@ -6,10 +6,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
+import * as ImagePicker from 'expo-image-picker';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
+import { Avatar } from '@/components/ui/Avatar';
 import { StepDots } from '@/components/ui/StepDots';
 import { getMyUserId } from '@/lib/auth';
+import { uploadAvatar } from '@/lib/storage';
 import { cleanHandle, createProfile, handleTaken } from '@/lib/users';
 import { haptics } from '@/lib/haptics';
 import { describeError, readFailureMessage } from '@/lib/errors';
@@ -39,6 +42,13 @@ export function SetupProfileScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(false);
   const [handleState, setHandleState] = useState<HandleState>('unknown');
   const [error, setError] = useState<string | null>(null);
+  // Optional profile picture. Uploaded as soon as it's picked — the auth user
+  // already exists after the OTP, and the avatars bucket is per-user-folder RLS
+  // on the auth uid, so the upload doesn't need the users row that this screen
+  // is about to write. Worst case of abandoning here is one orphaned 512px JPEG
+  // in the user's own folder.
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
 
   const handleClean = cleanHandle(handle);
 
@@ -71,8 +81,36 @@ export function SetupProfileScreen({ navigation, route }: Props) {
     };
   }, [handleClean]);
 
+  // The photo is NOT part of this: it's optional, and nothing about it can block
+  // Continue. `uploading` is the one exception, and it gates on an in-flight
+  // request rather than on having a photo — continuing mid-upload would silently
+  // drop the picture they just chose, which is worse than a one-second wait.
   const canContinue =
-    name.trim().length > 0 && handleClean.length >= 2 && handleState !== 'taken' && !loading;
+    name.trim().length > 0 && handleClean.length >= 2 && handleState !== 'taken'
+    && !loading && !uploading;
+
+  async function pickAvatar() {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8,
+    });
+    if (result.canceled) return;
+    const userId = await getMyUserId();
+    if (!userId) {
+      setError('Your session expired. Go back and sign in again.');
+      return;
+    }
+    setUploading(true);
+    try {
+      setAvatarUrl(await uploadAvatar(userId, result.assets[0].uri));
+      haptics.select();
+    } catch (err) {
+      // Never fatal — the photo is optional, so say so and leave Continue alone.
+      console.warn(`[SetupProfile] avatar upload failed: ${describeError(err)}`);
+      show({ title: 'Could not upload that photo', message: 'You can add one later from your profile.', icon: 'alert-circle' });
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function handleContinue() {
     setError(null);
@@ -91,7 +129,9 @@ export function SetupProfileScreen({ navigation, route }: Props) {
         return;
       }
 
-      await createProfile({ id: userId, name: name.trim(), handle: handleClean, phone });
+      await createProfile({
+        id: userId, name: name.trim(), handle: handleClean, phone, avatar_url: avatarUrl,
+      });
       // The account now exists — the one "you're in" moment in the flow. The
       // welcome banner comes at the end, once the app is actually on screen.
       haptics.success();
@@ -129,6 +169,28 @@ export function SetupProfileScreen({ navigation, route }: Props) {
           <AppText variant="body" color={COLORS.textSecondary} style={styles.subtitle}>
             This is how friends will find and recognize you.
           </AppText>
+
+          {/* Optional, and never a gate — same picker as EditProfile, which is
+              where it can also be changed or added later. */}
+          <View style={styles.avatarWrap}>
+            <TouchableOpacity
+              onPress={pickAvatar}
+              disabled={uploading}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={avatarUrl ? 'Change your profile photo' : 'Add a profile photo'}
+            >
+              <Avatar uri={avatarUrl} size={88} />
+              <View style={styles.cameraBadge}>
+                {uploading
+                  ? <ActivityIndicator size="small" color={COLORS.background} />
+                  : <Ionicons name="camera" size={14} color={COLORS.background} />}
+              </View>
+            </TouchableOpacity>
+            <AppText variant="caption">
+              {avatarUrl ? 'Tap to change' : 'Add a photo — optional'}
+            </AppText>
+          </View>
 
           <View style={styles.fields}>
             <View style={styles.field}>
@@ -212,6 +274,14 @@ const styles = StyleSheet.create({
   header: { alignItems: 'center', paddingTop: SPACING.md },
   content: { flex: 1, justifyContent: 'center', gap: SPACING.lg },
   subtitle: { lineHeight: 24, marginTop: -SPACING.sm },
+  avatarWrap: { alignItems: 'center', gap: SPACING.sm },
+  cameraBadge: {
+    position: 'absolute', bottom: 0, right: 0,
+    width: 28, height: 28, borderRadius: RADIUS.full,
+    backgroundColor: COLORS.text,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 2, borderColor: COLORS.background,
+  },
   fields: { gap: SPACING.md },
   field: { gap: SPACING.xs },
   label: { textTransform: 'uppercase', letterSpacing: 0.5 },

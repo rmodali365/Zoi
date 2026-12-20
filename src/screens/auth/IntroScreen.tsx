@@ -1,12 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
-  View, StyleSheet, TouchableOpacity, SafeAreaView, Pressable,
-  Animated, Easing, AccessibilityInfo,
+  View, StyleSheet, TouchableOpacity, SafeAreaView, Pressable, Animated,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
 import { ZoiMark } from '@/components/ui/ZoiMark';
+import { useTypewriter, TypewriterText } from '@/components/ui/Typewriter';
 import { haptics } from '@/lib/haptics';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
@@ -32,98 +32,15 @@ type Props = {
 //
 // Copy is the product's actual differentiator — one ranked list, no stars, trips
 // as shareable itineraries — because nothing else in the app ever explains it.
-// Keep it SHORT: the reveal is dead time, and at REVEAL_MS/char the length below
-// is the budget. Re-tune REVEAL_MS on a device if the copy changes.
+// Keep it SHORT: the reveal is dead time, and this is the very first screen —
+// ~137 characters is about 3.6s at the shared default rate. `Purpose`, seen
+// later by new users only, is where the longer version of this pitch lives.
 const BLURB =
   'No stars, no scores — everything you do goes head-to-head against the rest '
   + 'of your list. Your trips become itineraries friends can steal.';
 
-// ~3.5s for the blurb above. Fast enough not to be a wait, slow enough to read.
-const REVEAL_MS = 26;
-
-// Haptics are throttled INDEPENDENTLY of the reveal. One impact per character at
-// REVEAL_MS coalesces on the Taptic Engine into a single audible buzz; a minimum
-// gap of ~2 characters reads as texture instead. Punctuation and spaces are
-// skipped, so the rhythm follows the words.
-const TICK_MIN_GAP_MS = 58;
-
-function isTickable(ch: string): boolean {
-  return /[A-Za-z0-9]/.test(ch);
-}
-
 export function IntroScreen({ navigation }: Props) {
-  // How many characters are visible.
-  const [revealed, setRevealed] = useState(0);
-  // null = still deciding (the accessibility reads are async). true = show the
-  // whole blurb at once, with no ticks.
-  const [instant, setInstant] = useState<boolean | null>(null);
-  const lastTick = useRef(0);
-  const ctaFade = useRef(new Animated.Value(0)).current;
-
-  const done = instant === true || revealed >= BLURB.length;
-
-  useEffect(() => {
-    let cancelled = false;
-
-    // Each probe catches its own failure rather than sharing one rejection
-    // handler, where a single unavailable API would decide the question on its
-    // own. Falling back to false means an unreadable preference animates, which
-    // is the right way round: the reveal is the only reason this screen exists.
-    Promise.all([
-      AccessibilityInfo.isReduceMotionEnabled().catch(() => false),
-      AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
-    ]).then(([reduceMotion, screenReader]) => {
-      if (!cancelled) setInstant(reduceMotion || screenReader);
-    });
-
-    // Reduced motion can be switched on mid-reveal (Control Center shortcut), so
-    // honour it live rather than only at mount.
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
-      if (enabled && !cancelled) setInstant(true);
-    });
-
-    return () => {
-      cancelled = true;
-      sub.remove();
-    };
-  }, []);
-
-  // The reveal. A self-rescheduling setTimeout rather than an interval, so it
-  // cleans up predictably and a skip just cancels the pending tick.
-  useEffect(() => {
-    if (instant !== false || revealed >= BLURB.length) return;
-    const t = setTimeout(() => {
-      const ch = BLURB[revealed];
-      const now = Date.now();
-      if (isTickable(ch) && now - lastTick.current >= TICK_MIN_GAP_MS) {
-        lastTick.current = now;
-        haptics.typeTick();
-      }
-      setRevealed((n) => n + 1);
-    }, REVEAL_MS);
-    return () => clearTimeout(t);
-  }, [instant, revealed]);
-
-  // Fade the CTA in with the splash's easing and duration, so the two screens
-  // read as one sequence. Reduced motion gets it immediately.
-  useEffect(() => {
-    if (!done) return;
-    if (instant) {
-      ctaFade.setValue(1);
-    } else {
-      Animated.timing(ctaFade, {
-        toValue: 1,
-        duration: 450,
-        easing: Easing.out(Easing.quad),
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [done, instant, ctaFade]);
-
-  function skip() {
-    haptics.lightTap();
-    setRevealed(BLURB.length);
-  }
+  const { shown, done, skip, ctaOpacity } = useTypewriter(BLURB);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -139,34 +56,11 @@ export function IntroScreen({ navigation }: Props) {
           </AppText>
 
           <View style={styles.blurbWrap}>
-            {/* The full string at zero opacity reserves the paragraph's final
-                height, so the visible copy on top of it can't reflow line by
-                line as it types. Hidden from VoiceOver — the visible layer
-                carries the label. */}
-            <AppText
-              variant="headline"
-              weight="regular"
-              style={styles.blurbGhost}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            >
-              {BLURB}
-            </AppText>
-            <AppText
-              variant="headline"
-              weight="regular"
-              color={COLORS.text}
-              style={styles.blurb}
-              // Always the complete string, so VoiceOver never reads out a
-              // half-typed sentence.
-              accessibilityLabel={BLURB}
-            >
-              {instant === null ? '' : done ? BLURB : BLURB.slice(0, revealed)}
-            </AppText>
+            <TypewriterText text={BLURB} shown={shown} color={COLORS.text} style={styles.blurb} />
           </View>
         </View>
 
-        <Animated.View style={[styles.actions, { opacity: ctaFade }]} pointerEvents={done ? 'auto' : 'none'}>
+        <Animated.View style={[styles.actions, { opacity: ctaOpacity }]} pointerEvents={done ? 'auto' : 'none'}>
           <TouchableOpacity
             style={styles.primaryButton}
             onPress={() => { haptics.lightTap(); navigation.navigate('PhoneAuth'); }}
@@ -207,8 +101,7 @@ const styles = StyleSheet.create({
   wordmark: { marginTop: SPACING.md, marginBottom: SPACING.md },
   tagline: { lineHeight: 28 },
   blurbWrap: { marginTop: SPACING.lg },
-  blurbGhost: { opacity: 0, lineHeight: 26 },
-  blurb: { position: 'absolute', left: 0, right: 0, top: 0, lineHeight: 26 },
+  blurb: { lineHeight: 26 },
   actions: { gap: SPACING.md },
   primaryButton: {
     backgroundColor: COLORS.brand,

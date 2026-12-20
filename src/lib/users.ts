@@ -22,8 +22,10 @@ export async function handleTaken(handle: string): Promise<boolean> {
 }
 
 // Create the current user's profile row (first run, after OTP verification).
+// `avatar_url` is optional — onboarding's photo step is skippable, and a row
+// without one renders the same silhouette placeholder as before.
 export async function createProfile(args: {
-  id: string; name: string; handle: string; phone: string;
+  id: string; name: string; handle: string; phone: string; avatar_url?: string | null;
 }): Promise<void> {
   const { error } = await supabase.from('users').insert(args);
   if (error) throw error;

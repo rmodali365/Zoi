@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, TouchableOpacity, SafeAreaView, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
 import { StepDots } from '@/components/ui/StepDots';
 import { registerForPush, openNotificationSettings, PushPermission } from '@/lib/push';
 import { haptics } from '@/lib/haptics';
 import { describeError } from '@/lib/errors';
-import { useAuthContext } from '@/contexts/AuthContext';
 import { useBanner } from '@/contexts/BannerContext';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 import { ONBOARDING_STEPS } from './steps';
@@ -35,8 +36,11 @@ const REASONS: { icon: keyof typeof Ionicons.glyphMap; text: string }[] = [
   { icon: 'person-add-outline', text: 'Somebody follows you' },
 ];
 
-export function NotificationPermissionScreen() {
-  const { setProfileComplete } = useAuthContext();
+type Props = {
+  navigation: NativeStackNavigationProp<AuthStackParamList, 'NotificationPermission'>;
+};
+
+export function NotificationPermissionScreen({ navigation }: Props) {
   const { show } = useBanner();
   const [loading, setLoading] = useState(false);
   // Set when the ask came back 'blocked', which swaps the actions for a route to
@@ -44,16 +48,10 @@ export function NotificationPermissionScreen() {
   // trap anyone.
   const [blocked, setBlocked] = useState(false);
 
-  // The end of signup. Flipping this swaps the whole stack to App; the banner is
-  // shown first and survives the swap, because BannerProvider is mounted above
-  // the navigator precisely so it can.
-  function finish() {
-    show({
-      title: 'Welcome to Zoi',
-      message: 'Log your first experience to start your list.',
-      icon: 'sparkles',
-    });
-    setProfileComplete(true);
+  // Both answers continue — this screen asks a question, it doesn't gate one.
+  // InviteFriends, not this screen, is what ends signup now.
+  function next() {
+    navigation.navigate('InviteFriends');
   }
 
   async function allow() {
@@ -80,7 +78,7 @@ export function NotificationPermissionScreen() {
       setBlocked(true);
       return;
     }
-    finish();
+    next();
   }
 
   // They may come back from Settings having switched notifications on. Nothing
@@ -98,7 +96,7 @@ export function NotificationPermissionScreen() {
 
   function notNow() {
     haptics.lightTap();
-    finish();
+    next();
   }
 
   return (

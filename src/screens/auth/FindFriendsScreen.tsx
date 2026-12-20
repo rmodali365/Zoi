@@ -1,17 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  View, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, ActivityIndicator,
+  View, StyleSheet, TouchableOpacity, SafeAreaView, ActivityIndicator, FlatList,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
 import { StepDots } from '@/components/ui/StepDots';
 import { UserRow } from '@/components/UserRow';
-import { SuggestedUsers } from '@/components/SuggestedUsers';
-import { findContactsOnZoi } from '@/lib/contacts';
-import { followUser, unfollowUser, UserResult } from '@/lib/follows';
-import { describeError, httpStatusOf } from '@/lib/errors';
+import { getSuggestedUsers, followUser, unfollowUser, UserResult } from '@/lib/follows';
+import { describeError, readFailureMessage } from '@/lib/errors';
 import { queryClient } from '@/lib/queryClient';
 import { qk } from '@/lib/queryKeys';
 import { useBanner } from '@/contexts/BannerContext';
@@ -26,46 +23,43 @@ type Props = {
 // the profile row exists — follows need it — but before setProfileComplete, so
 // it's still part of the Auth stack.
 //
-// Everything here is already built: findContactsOnZoi() hashes numbers on device
-// (lib/contacts.ts), SuggestedUsers is the same strip the Feed shows, and the
-// matches render as the same UserRow as Find People. Nothing about this screen is
-// a new visual language — it's the social surfaces, one step earlier.
+// The list is simply everyone, which is what `getSuggestedUsers` already returns
+// for someone in this exact position: its friends-of-friends pass is skipped
+// when you follow nobody, leaving the newest accounts on the app. That is the
+// right answer for a cold start and the wrong one later, which is why the Feed's
+// own strip keeps the mutual-based ranking — nothing about the function changes
+// here, only who's asking.
+//
+// Contacts matching exists (`findContactsOnZoi`, still wired into FindPeople
+// inside the app) and is deliberately NOT surfaced here. It opens the iOS
+// contacts dialog, and the next screen opens the notifications one: two system
+// permission prompts inside three screens of signup is how you lose both. The
+// contact-driven version of this step is #76.
 //
 // It must never block reaching the app: the primary button is always enabled and
 // says so when nothing has been followed.
+const SUGGESTION_LIMIT = 30;
+
 export function FindFriendsScreen({ navigation }: Props) {
   const { show } = useBanner();
-  // null = not scanned yet (show the CTA). An empty array = scanned, no matches.
-  const [contacts, setContacts] = useState<UserResult[] | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [denied, setDenied] = useState(false);
-  // Everyone followed on this screen, from either surface — the suggested strip
-  // keeps its own state, so it reports follows back through onFollowed.
+  const [users, setUsers] = useState<UserResult[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [following, setFollowing] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<Set<string>>(new Set());
 
-  async function scanContacts() {
-    setScanning(true);
-    setDenied(false);
-    try {
-      const matches = await findContactsOnZoi();
-      // null = the permission was declined. Say so in place, rather than showing
-      // an empty list that reads as "none of your friends are here".
-      if (matches === null) setDenied(true);
-      else setContacts(matches);
-    } catch (err) {
-      // 429 is the matcher's own per-user hash budget (#92 item 8), not an
-      // outage, and it clears over hours — so don't say "try again in a moment".
-      console.warn(`[FindFriends] contact match failed: ${describeError(err)}`);
-      show(
-        httpStatusOf(err) === 429
-          ? { title: 'Checked too many contacts', message: 'You have hit the limit on contact lookups for now.', icon: 'alert-circle' }
-          : { title: 'Could not check contacts', message: 'Try again in a moment.', icon: 'alert-circle' },
-      );
-    } finally {
-      setScanning(false);
-    }
-  }
+  useEffect(() => {
+    let cancelled = false;
+    getSuggestedUsers(SUGGESTION_LIMIT)
+      .then((result) => { if (!cancelled) setUsers(result); })
+      .catch((err) => {
+        // Not fatal: an empty step is still a step they can walk past.
+        console.warn(`[FindFriends] suggestions failed: ${describeError(err)}`);
+        if (!cancelled) setFailed(true);
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   // followUser/unfollowUser buzz on their own (lib/follows.ts), so there's no
   // haptic here — adding one would double it.
@@ -83,6 +77,7 @@ export function FindFriendsScreen({ navigation }: Props) {
       queryClient.invalidateQueries({ queryKey: qk.feed });
     } catch (err) {
       console.warn(`[FindFriends] follow toggle failed: ${describeError(err)}`);
+      show({ title: 'Could not follow that account', message: readFailureMessage(err), icon: 'alert-circle' });
       setFollowing((prev) => {
         const next = new Set(prev);
         if (isFollowing) next.add(id); else next.delete(id);
@@ -103,63 +98,41 @@ export function FindFriendsScreen({ navigation }: Props) {
         <StepDots step={ONBOARDING_STEPS.friends} total={ONBOARDING_STEPS.total} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.intro}>
-          <AppText variant="display">Find your friends</AppText>
-          <AppText variant="body" color={COLORS.textSecondary} style={styles.subtitle}>
-            Zoi is better with friends — their rankings and trips are what fill your feed.
-          </AppText>
-        </View>
-
-        <View style={styles.block}>
-          {contacts === null ? (
-            <>
-              <TouchableOpacity
-                style={styles.contactsCta}
-                onPress={scanContacts}
-                disabled={scanning}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-              >
-                {scanning ? (
-                  <ActivityIndicator color={COLORS.brand} />
-                ) : (
-                  <>
-                    <Ionicons name="people-outline" size={20} color={COLORS.brand} />
-                    <AppText variant="body" weight="semibold" color={COLORS.brand}>See who’s in your contacts</AppText>
-                  </>
-                )}
-              </TouchableOpacity>
-              <AppText variant="footnote" style={styles.privacyNote}>
-                {denied
-                  ? 'Contacts access is off. You can turn it on in Settings, or just carry on below.'
-                  : 'Your contacts stay on your phone — only scrambled numbers are checked.'}
-              </AppText>
-            </>
+      <FlatList
+        data={users}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <View style={styles.intro}>
+            <AppText variant="display">Follow a few people</AppText>
+            <AppText variant="body" color={COLORS.textSecondary} style={styles.subtitle}>
+              Their rankings and trips are what fill your feed. You can always find more later.
+            </AppText>
+          </View>
+        }
+        ListEmptyComponent={
+          loading ? (
+            <ActivityIndicator style={styles.loading} color={COLORS.textMuted} />
           ) : (
-            <>
-              <AppText variant="caption" weight="semibold" color={COLORS.textSecondary} style={styles.sectionTitle}>
-                {contacts.length > 0 ? 'From your contacts' : 'No one from your contacts is on Zoi yet'}
-              </AppText>
-              {contacts.map((u) => (
-                <UserRow
-                  key={u.id}
-                  name={u.name}
-                  handle={u.handle}
-                  avatarUrl={u.avatar_url}
-                  following={following.has(u.id)}
-                  onToggleFollow={() => toggleFollow(u.id)}
-                  followDisabled={pending.has(u.id)}
-                />
-              ))}
-            </>
-          )}
-        </View>
-
-        {/* Supplies its own horizontal padding and section heading, so it sits
-            outside the padded column — same as on the Feed. */}
-        <SuggestedUsers onFollowed={(id) => setFollowing((prev) => new Set(prev).add(id))} />
-      </ScrollView>
+            <AppText variant="body" color={COLORS.textMuted} style={styles.empty}>
+              {failed
+                ? 'Could not load suggestions right now — you can find people from the Feed once you are in.'
+                : 'No one to suggest yet. You will be among the first here.'}
+            </AppText>
+          )
+        }
+        renderItem={({ item }) => (
+          <UserRow
+            name={item.name}
+            handle={item.handle}
+            avatarUrl={item.avatar_url}
+            following={following.has(item.id)}
+            onToggleFollow={() => toggleFollow(item.id)}
+            followDisabled={pending.has(item.id)}
+          />
+        )}
+      />
 
       <View style={styles.footer}>
         <TouchableOpacity
@@ -180,19 +153,11 @@ export function FindFriendsScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: { alignItems: 'center', paddingTop: SPACING.md },
-  scroll: { paddingTop: SPACING.lg, paddingBottom: SPACING.lg },
-  intro: { paddingHorizontal: SPACING.xl, marginBottom: SPACING.lg },
+  list: { paddingHorizontal: SPACING.xl, paddingTop: SPACING.lg, paddingBottom: SPACING.lg },
+  intro: { marginBottom: SPACING.lg },
   subtitle: { lineHeight: 24, marginTop: SPACING.xs },
-  block: { paddingHorizontal: SPACING.xl, marginBottom: SPACING.lg },
-  contactsCta: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACING.sm,
-    borderWidth: 1.5, borderColor: COLORS.brand, borderRadius: RADIUS.md,
-    paddingVertical: SPACING.md,
-  },
-  privacyNote: { textAlign: 'center', marginTop: SPACING.sm, lineHeight: 17 },
-  sectionTitle: {
-    textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: SPACING.xs,
-  },
+  loading: { marginTop: SPACING.xl },
+  empty: { textAlign: 'center', marginTop: SPACING.xl, lineHeight: 22 },
   footer: {
     paddingHorizontal: SPACING.xl,
     paddingTop: SPACING.sm,

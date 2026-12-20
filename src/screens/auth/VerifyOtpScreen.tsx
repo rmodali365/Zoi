@@ -61,11 +61,11 @@ export function VerifyOtpScreen({ navigation, route }: Props) {
       // user, on purpose — a pre-send check of whether a number is registered
       // would be the phone oracle #92 item 4 closed.
       //
-      // Straight to the profile form: the pitch was shown to them on Intro
-      // before any of this, like everyone else. No success haptic — the "you're
-      // in" buzz belongs to profile creation, and firing both would make signup
-      // buzz twice for one event.
-      navigation.navigate('SetupProfile', { phone });
+      // Purpose first: the longer pitch, which only a registration sees. (Intro,
+      // before phone entry, is the short one everyone gets.) No success haptic —
+      // the "you're in" buzz belongs to profile creation, and firing both would
+      // make signup buzz twice for one event.
+      navigation.navigate('Purpose', { phone });
       return;
     }
     // Returning user — RootNavigator's onAuthStateChange will switch to App
