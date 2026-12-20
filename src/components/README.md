@@ -40,6 +40,29 @@ Composed from primitives; know about app entities.
   support / sign out). A `<Modal transparent>` over `SheetBackdrop anchor="right"` with an
   animated `translateX` panel — **not** `@react-navigation/drawer` (that needs
   react-native-reanimated, which isn't a dependency).
+- `PhotoStrip` — a post's photos as a paged, swipeable strip. **Use this for any photo
+  surface where the photo is the content** (feed card, detail carousel). It sizes its box
+  to the photos' own aspect ratios — measured via `lib/imageSize` and clamped to 4:5…16:9 —
+  and fits them with `contain`, so nothing is cropped. The fixed-height + default `cover`
+  it replaced was quietly cutting a third off a 4:3 photo and most of a tall portrait.
+  Thumbnails and cover art (`Avatar`, `TripCard`, `TripFeedCard`) deliberately still crop:
+  filling a square is correct there.
+- `PhotoTray` — the photos attached to a post while composing it (`AddExperienceScreen`).
+  Tap a thumbnail to preview it in `PhotoViewer`, ✕ to remove, ↻ to rotate it a quarter
+  turn (`lib/photoEdit`). Each action is its own target: the thumbnail used to be one
+  Pressable wired to remove, with the ✕ painted on as decoration, so tapping a photo to
+  look at it deleted it.
+- `PhotoViewer` — full-screen photo viewer (swipe between a post's photos, pinch to zoom,
+  pan while zoomed, tap or ✕ to close). Pass `onPressPhoto` on a `PhotoStrip` to open it.
+  Like `AccountDrawer` it carries its own `GestureHandlerRootView` inside the `<Modal>` —
+  a Modal is a separate native view hierarchy and the app-root one does not reach in, so
+  without it the gestures are silently dead. Gestures are plain `Animated` +
+  gesture-handler callbacks for the same reason the drawer is: no reanimated.
+
+## Dark surfaces
+`COLORS.photoBackdrop` / `photoControl` / `photoControlText` exist for `PhotoViewer` and
+nothing else. A photo opened full-screen is the content rather than chrome, so it gets a
+near-black ground; everywhere else stays cream.
 
 ## Brand color
 `COLORS.brand` is used **selectively** — primary CTAs, active toggles, follow buttons,

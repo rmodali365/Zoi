@@ -15,6 +15,15 @@ export const COLORS = {
   error: '#C0392B',
   // Scrim behind modal bottom-sheets.
   overlay: 'rgba(0,0,0,0.35)',
+  // The full-screen photo viewer, and only it. A photo opened full-screen is the
+  // content rather than chrome, so it gets a near-black ground to sit on instead
+  // of the cream — the one deliberate exception to the palette above. Warm-black
+  // rather than #000 so it still belongs to this app.
+  photoBackdrop: '#0C0B09',
+  // Controls drawn over a photo (close button, counter): a pill dark enough to
+  // stay legible over a white sky.
+  photoControl: 'rgba(0,0,0,0.45)',
+  photoControlText: '#FFFFFF',
 };
 
 export const SPACING = {

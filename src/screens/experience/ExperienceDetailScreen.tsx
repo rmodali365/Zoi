@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  View, StyleSheet, SafeAreaView, ScrollView, Image, TouchableOpacity, Alert,
-  ActivityIndicator, useWindowDimensions, NativeSyntheticEvent, NativeScrollEvent,
+  View, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Alert,
+  ActivityIndicator, useWindowDimensions,
 } from 'react-native';
 import MapView, { Marker } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
@@ -22,6 +22,8 @@ import {
 } from '@/lib/saves';
 import { qk } from '@/lib/queryKeys';
 import { describeError } from '@/lib/errors';
+import { PhotoStrip } from '@/components/PhotoStrip';
+import { PhotoViewer } from '@/components/PhotoViewer';
 import { AppText } from '@/components/ui/AppText';
 import { ReportSheet } from '@/components/ReportSheet';
 import { Avatar } from '@/components/ui/Avatar';
@@ -35,7 +37,9 @@ type Props = {
   route: RouteProp<{ ExperienceDetail: { experienceId: string } }, 'ExperienceDetail'>;
 };
 
-const PHOTO_HEIGHT = 300;
+// Height of the photo box until the photos report their own shape (PhotoStrip
+// sizes itself to them). Matches what the carousel used to be fixed at.
+const PHOTO_FALLBACK_HEIGHT = 300;
 
 // Read-only full view of one experience: every photo (swipeable), place(s), date,
 // sentiment + the author's rank position, tags, quick take, trip link and a map pin.
@@ -43,7 +47,8 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
   const { experienceId } = route.params;
   const { width } = useWindowDimensions();
   const queryClient = useQueryClient();
-  const [photoIndex, setPhotoIndex] = useState(0);
+  // Which photo the full-screen viewer opens on; null while it's closed.
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
 
   const { data: exp, isLoading, refetch } = useQuery({
     queryKey: qk.experience(experienceId),
@@ -165,10 +170,6 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
     );
   }
 
-  function onPhotoScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
-    setPhotoIndex(Math.round(e.nativeEvent.contentOffset.x / width));
-  }
-
   if (isLoading) {
     return (
       <SafeAreaView style={[styles.container, styles.centered]}>
@@ -272,29 +273,22 @@ export function ExperienceDetailScreen({ navigation, route }: Props) {
         onClose={() => setReporting(false)}
       />
 
+      <PhotoViewer
+        visible={viewerIndex !== null}
+        uris={photos}
+        initialIndex={viewerIndex ?? 0}
+        onClose={() => setViewerIndex(null)}
+      />
+
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
-        {/* Photo carousel — everyone's, pooled */}
-        {photos.length > 0 && (
-          <View>
-            <ScrollView
-              horizontal
-              pagingEnabled
-              showsHorizontalScrollIndicator={false}
-              onMomentumScrollEnd={onPhotoScroll}
-            >
-              {photos.map((uri) => (
-                <Image key={uri} source={{ uri }} style={[styles.photo, { width }]} />
-              ))}
-            </ScrollView>
-            {photos.length > 1 && (
-              <View style={styles.dots}>
-                {photos.map((uri, i) => (
-                  <View key={uri} style={[styles.dot, i === photoIndex && styles.dotActive]} />
-                ))}
-              </View>
-            )}
-          </View>
-        )}
+        {/* Photo carousel — everyone's, pooled. Tapping one opens it full-screen. */}
+        <PhotoStrip
+          uris={photos}
+          width={width}
+          fallbackHeight={PHOTO_FALLBACK_HEIGHT}
+          onPressPhoto={setViewerIndex}
+          showDots
+        />
 
         <View style={styles.body}>
           {/* Who was there */}
@@ -486,16 +480,6 @@ const styles = StyleSheet.create({
   },
   scroll: { paddingBottom: SPACING.xxl },
   ownerActions: { flexDirection: 'row', alignItems: 'center', gap: SPACING.lg },
-  photo: { height: PHOTO_HEIGHT, backgroundColor: COLORS.border },
-  dots: {
-    flexDirection: 'row', justifyContent: 'center', gap: 6,
-    position: 'absolute', bottom: SPACING.sm, left: 0, right: 0,
-  },
-  dot: {
-    width: 6, height: 6, borderRadius: 3,
-    backgroundColor: COLORS.surface, opacity: 0.5,
-  },
-  dotActive: { opacity: 1 },
   body: { paddingHorizontal: SPACING.xl, paddingTop: SPACING.lg, gap: SPACING.sm },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginBottom: SPACING.xs },
   authorInfo: { flex: 1 },

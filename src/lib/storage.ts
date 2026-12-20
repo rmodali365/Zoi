@@ -23,7 +23,10 @@ const MAX_BYTES = 10 * 1024 * 1024;
 // also solves two other things: the orientation tag is applied to the pixels on decode
 // (so dropping metadata can't leave a photo sideways), and the 2-5 MB originals become
 // a few hundred KB.
-const MAX_DIMENSION = 2048;         // plenty for a full-screen photo on any phone
+// Exported because the manual-rotate pass (`lib/photoEdit.ts`) decodes at the same
+// cap: its output is about to come through here and be downsampled to this anyway,
+// so decoding larger would only cost memory.
+export const DECODE_MAX_DIMENSION = 2048;  // plenty for a full-screen photo on any phone
 const AVATAR_MAX_DIMENSION = 512;   // rendered at 64px at the largest
 const JPEG_QUALITY = 0.82;
 
@@ -123,7 +126,7 @@ export async function uploadExperiencePhotos(userId: string, localUris: string[]
       continue;
     }
 
-    const bytes = await reencode(uri, MAX_DIMENSION);
+    const bytes = await reencode(uri, DECODE_MAX_DIMENSION);
     const path = `${userId}/${Date.now()}-${i}.${UPLOAD_EXT}`;
 
     const { error } = await supabase.storage.from(BUCKET).upload(path, bytes, {
