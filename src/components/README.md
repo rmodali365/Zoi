@@ -17,6 +17,15 @@ Consume **only** tokens. No domain knowledge.
   screen's normal content when a read fails. It exists so a failure can't be mistaken for an
   empty state: falling back to placeholder content makes a backend error look like a UI bug.
 - `SegmentedControl` — brand-accented segmented toggle.
+- `Typewriter` — `useTypewriter(text, revealMs?)` + `<TypewriterText>`, the letter-by-letter
+  reveal shared by onboarding's two pitch screens (`Intro`, `Purpose`). The hook owns the
+  timing, the haptic-tick throttle (deliberately slower than the reveal — one impact per
+  character coalesces into a buzz), reduced-motion/screen-reader handling, tap-to-skip and
+  the CTA fade; the component owns the zero-opacity ghost layer that stops the paragraph
+  reflowing as it types. Don't reimplement either half.
+- `StepDots` — progress indicator for a multi-step flow (onboarding). `step` (1-based) and
+  `total` are passed per screen; the onboarding flow's numbers live in
+  `src/screens/auth/steps.ts` so adding a step can't leave six screens disagreeing.
 - `ZoiMark` — the brand mark (SVG). `size`, plus `color` and `centerColor`, because the
   mark sits on three grounds: the cream background, a white card, and the dark Log
   button. `centerColor` should match whatever is behind it, so the hole at the centre

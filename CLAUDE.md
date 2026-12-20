@@ -129,14 +129,19 @@ src/
   types/index.ts            # all shared types + navigation param lists
   navigation/
     index.tsx               # RootNavigator: session+profile -> App, else Auth; deep-link config
-    AuthNavigator.tsx       # Welcome -> PhoneAuth -> VerifyOtp -> SetupProfile
+    AuthNavigator.tsx       # Intro -> PhoneAuth -> VerifyOtp, then (new users only)
+                            #   Purpose -> SetupProfile -> FindFriends ->
+                            #   NotificationPermission -> InviteFriends
     AppNavigator.tsx        # bottom tabs (Ionicons): Feed / Experiences / Log / Profile
     FeedNavigator.tsx       # FeedHome, FindPeople (modal), Search, UserProfile, FollowList, TripDetail
     ExperiencesNavigator.tsx# ExperiencesHome (MyListScreen) + TripDetail
     LogNavigator.tsx        # LogHome, AddExperience, RankExperience, StartTrip
     ProfileNavigator.tsx    # ProfileHome, TripDetail, UserProfile, FollowList, EditProfile (modal)
   screens/
-    auth/                   # Welcome, PhoneAuth, VerifyOtp, SetupProfile
+    auth/                   # Intro (short pitch) + PhoneAuth + VerifyOtp for everyone,
+                            #   then Purpose (longer pitch), SetupProfile, FindFriends,
+                            #   NotificationPermission, InviteFriends for new users;
+                            #   steps.ts = StepDots numbers (Intro is unnumbered)
     feed/FeedScreen.tsx     # followed users' experiences; pull-to-refresh, save, Find friends,
                             #   activity bell (unread dot)
     feed/FindPeopleScreen.tsx  # search users by name/@handle, follow/unfollow, contacts matching + invite
@@ -177,8 +182,91 @@ cloudflare/
 
 ### Auth flow
 Phone OTP via Supabase. `VerifyOtpScreen` keys off the **auth user** (1:1 with phone):
-existing profile row → straight into app; no profile row → `SetupProfile` (name + handle)
-→ `setProfileComplete(true)`. No separate onboarding screen.
+existing profile row → straight into app; no profile row → the rest of onboarding.
+
+**The stack splits at OTP verification, and `Intro` sits in front of the split:**
+
+```
+          everyone                            new users only
+   ┌──────────────────────────────┐  ┌──────────────────────────────────────────┐
+   Intro → PhoneAuth [1] → VerifyOtp [2] · Purpose [3] → SetupProfile [4] →
+                                       │   FindFriends [5] → Notifications [6] →
+                                       │   InviteFriends [7] → Feed
+                                       └→ (profile exists) RootNavigator swaps to App
+```
+
+`Intro` is **unconditional**: everyone who reaches the Auth stack has no session, and
+everyone who does gets the pitch before being asked for anything. It is not part of the
+new-vs-returning branch, and it has no "seen" flag — someone who signs out and back in
+sees it again, by design. It carries no step dot either: it's the pitch, not a form, and
+"step 0 of 5" before anything has been asked makes the flow look longer than it is.
+Numbers for the other five live in `src/screens/auth/steps.ts`.
+
+**Do not add a pre-OTP "is this number registered?" check** to pick the branch earlier.
+That is exactly the phone-number oracle #92 item 4 closed (see *Conventions* on
+`search_users`), and `users.phone` is locked down by column grants specifically to prevent
+it. `hasProfile` from `verifyOtp()` is the signal, and it is only knowable after the code
+is verified.
+
+Two more things that are easy to get wrong (#109):
+
+- **`setProfileComplete(true)` is NOT called by `SetupProfile`.** It swaps the whole root
+  stack to `App`, and the steps after profile creation live in the *Auth* stack — they run
+  authenticated, with the `users` row already written (follows need it), but before the app
+  mounts. **`InviteFriendsScreen` is what ends signup**, and it is the only caller of
+  `setProfileComplete` in the whole flow. A returning user never sees any of it: their
+  profile already exists, so `RootNavigator`'s `onAuthStateChange` switches stacks at OTP.
+- **Every registration step is skippable and none of them can fail fatally.** The photo on
+  `SetupProfile` is optional (it only blocks Continue while an upload is in flight, so a
+  picture just chosen isn't silently dropped), `FindFriends` says "Skip for now" until
+  something is followed, "Not now" on notifications calls nothing at all, and
+  `InviteFriends` offers "Maybe later". Nothing between a verified code and the Feed is a
+  gate.
+- **The push permission is asked in exactly one place.** iOS allows the dialog **once**
+  per install (`canAskAgain` goes false on a decline; the only recovery is Settings), so
+  `navigation/index.tsx` calls `registerPushIfGranted()` — which never prompts and only
+  keeps an already-granted token current — and `registerForPush()`, the one that asks, is
+  reached solely by an explicit tap on the pre-permission screen. Don't move the ask back
+  onto launch.
+
+**Two pitch screens, not one.** `Intro` is the short hook (~137 chars) that everyone
+signed out sees; `Purpose` is the longer version (~206 chars at a slightly quicker
+22ms/char) shown only to a brand-new registration, right after the OTP, and it's where the
+"share your experiences" half of the positioning gets said. Both drive the same reveal:
+`useTypewriter` + `<TypewriterText>` in `components/ui/Typewriter.tsx` own the timing, the
+tick throttle, the accessibility handling, tap-to-skip and the CTA fade, so the two can't
+drift apart.
+
+`FindFriendsScreen` lists **everyone** — `getSuggestedUsers()` skips its
+friends-of-friends pass when you follow nobody, which leaves the newest accounts, and that
+is the right answer for a cold start. Contacts matching (`findContactsOnZoi`) is wired into
+FindPeople inside the app but deliberately **not** surfaced during onboarding: it opens the
+iOS contacts dialog one screen before the notifications dialog, and two system prompts in
+three screens loses both. Contact-driven invites are #76. `InviteFriendsScreen` is the
+counterpart for people *not* on Zoi yet — `shareInvite()` in `lib/share.ts`, the same
+zoisocial.com Universal Link as `shareProfile` with invite-flavoured copy, because no
+generic app-invite link exists yet.
+
+`IntroScreen` absorbed the old `WelcomeScreen` (deleted, along with `Welcome` in
+`AuthStackParamList`) and types the product's pitch out character by character with
+`haptics.typeTick()`. The reveal rate (~26ms/char) and the tick rate (min ~58ms gap,
+alphanumerics only) are deliberately separate: one impact per character coalesces into an
+audible buzz on the Taptic Engine. Reduced motion or an active screen reader render the
+blurb at once with no ticks.
+
+**It has no persistence, and that is deliberate** (#114 review, twice over). It first
+shipped with an AsyncStorage "seen" flag so the reveal played only once; that silently
+never persisted — AsyncStorage is a dependency nothing else uses, so the native module is
+absent from older builds and both the read and the write swallowed the rejection. The flag
+was then rebuilt on SecureStore, and then dropped entirely along with a trial of gating the
+screen on `hasProfile` behind the OTP. The settled answer is the simplest one: the gate is
+session state alone. Showing the pitch costs one tap to pass, and it is the only
+explanation of what ranking is that the app has anywhere, so there is nothing to protect a
+signed-out user from.
+
+Onboarding reports failures the way the rest of the app does — inline field errors plus
+`Banner` via `useBanner`, with `describeError`/`readFailureMessage` from `lib/errors.ts`.
+There are **no `Alert.alert` calls left in `src/screens/auth/`**; keep it that way.
 
 ### Data model
 An outing is split in two, and that split is the most important thing in the schema
