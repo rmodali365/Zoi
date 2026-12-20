@@ -3,6 +3,7 @@ import { View, StyleSheet, TouchableOpacity, SafeAreaView } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
+import { ZoiMark } from '@/components/ui/ZoiMark';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
 type Props = {
@@ -14,6 +15,7 @@ export function WelcomeScreen({ navigation }: Props) {
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>
         <View style={styles.hero}>
+          <ZoiMark size={84} />
           <AppText variant="wordmark" style={styles.wordmark}>Zoi</AppText>
           <AppText variant="title" weight="regular" color={COLORS.textSecondary} style={styles.tagline}>
             Rank what you do.{'\n'}Share your taste.
@@ -53,6 +55,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   wordmark: {
+    marginTop: SPACING.md,
     marginBottom: SPACING.md,
   },
   tagline: {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { View, Animated, StyleSheet, Easing, TouchableOpacity } from 'react-native';
 import { AppText } from '@/components/ui/AppText';
+import { ZoiMark } from '@/components/ui/ZoiMark';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
 
 type Props = {
@@ -11,8 +12,8 @@ type Props = {
 };
 
 // Shown while RootNavigator resolves the stored session (see navigation/index.tsx).
-// Just the brand wordmark on the app's cream background — it hands off to either the
-// Auth or App stack, so while it's loading it deliberately has no spinner or copy.
+// The mark over the wordmark on the app's cream background — it hands off to either
+// the Auth or App stack, so while it's loading it deliberately has no spinner or copy.
 export function SplashScreen({ onRetry }: Props) {
   const fade = useRef(new Animated.Value(0)).current;
   const rise = useRef(new Animated.Value(12)).current;
@@ -36,7 +37,8 @@ export function SplashScreen({ onRetry }: Props) {
 
   return (
     <View style={styles.container}>
-      <Animated.View style={{ opacity: fade, transform: [{ translateY: rise }] }}>
+      <Animated.View style={[styles.brand, { opacity: fade, transform: [{ translateY: rise }] }]}>
+        <ZoiMark size={96} />
         <AppText variant="wordmark" color={COLORS.brand}>Zoi</AppText>
       </Animated.View>
 
@@ -55,6 +57,10 @@ export function SplashScreen({ onRetry }: Props) {
 }
 
 const styles = StyleSheet.create({
+  brand: {
+    alignItems: 'center',
+    gap: SPACING.md,
+  },
   container: {
     flex: 1,
     alignItems: 'center',
