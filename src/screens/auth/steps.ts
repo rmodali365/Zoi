@@ -1,20 +1,18 @@
-// Step metadata for the REGISTRATION sequence (#109).
+// Step metadata for the onboarding flow (#109).
 //
-// PhoneAuth and VerifyOtp are deliberately absent, and show no dots at all.
-// They're the entry point for everyone, and at that point the app genuinely
-// does not know whether a registration is happening — only verifying the OTP
-// reveals whether a profile row exists. Putting a five-step progress bar in
-// front of a returning user who is two taps from the Feed told them the wrong
-// thing; the count starts once there is a signup to count.
+// The Auth stack has no step info of its own — AuthStackParamList carries none,
+// and deriving a position from nav state breaks the moment a screen is entered
+// from somewhere else — so each screen passes its own literal to <StepDots>.
+// This is the one place the numbers live, so adding or removing a step can't
+// leave six screens disagreeing about the total.
 //
-// Each screen passes its own literal to <StepDots> rather than deriving a
-// position from nav state, which breaks the moment a screen is entered from
-// somewhere else. This is the one place the numbers live, so adding or removing
-// a step can't leave four screens disagreeing about the total.
+// Intro deliberately has no step: it's the pitch, not a form, and showing "step
+// 0 of 5" before anything has been asked makes the flow look longer than it is.
 export const ONBOARDING_STEPS = {
-  intro: 1,
-  profile: 2,
-  friends: 3,
-  notifications: 4,
-  total: 4,
+  phone: 1,
+  otp: 2,
+  profile: 3,
+  friends: 4,
+  notifications: 5,
+  total: 5,
 } as const;

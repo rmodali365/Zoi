@@ -6,21 +6,22 @@ import {
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
+import { StepDots } from '@/components/ui/StepDots';
 import { sendOtp } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
 import { describeError, readFailureMessage } from '@/lib/errors';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
+import { ONBOARDING_STEPS } from './steps';
 import { useResendCooldown } from './useResendCooldown';
 
 type Props = {
   navigation: NativeStackNavigationProp<AuthStackParamList, 'PhoneAuth'>;
 };
 
-// Phone entry. The first screen of the app for EVERYONE — new and returning —
-// and deliberately plain: which of the two this is cannot be known until the
-// OTP comes back, and asking the server beforehand would be a "is this number
-// registered?" oracle of exactly the kind #92 item 4 closed. No step dots for
-// the same reason: there is no signup to count the steps of yet.
+// Phone entry, reached from Intro. The same screen for EVERYONE, new and
+// returning: which of the two this is cannot be known until the OTP comes back,
+// and asking the server beforehand would be a "is this number registered?"
+// oracle of exactly the kind #92 item 4 closed.
 
 function formatPhone(raw: string): string {
   return raw.startsWith('+') ? raw : `+1${raw.replace(/\D/g, '')}`;
@@ -76,6 +77,14 @@ export function PhoneAuthScreen({ navigation }: Props) {
         style={styles.inner}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={8}>
+            <AppText variant="body" color={COLORS.textSecondary} style={styles.back}>← Back</AppText>
+          </TouchableOpacity>
+          <StepDots step={ONBOARDING_STEPS.phone} total={ONBOARDING_STEPS.total} />
+          <View style={styles.back} />
+        </View>
+
         <View style={styles.content}>
           <AppText variant="display">What's your number?</AppText>
           <AppText variant="body" color={COLORS.textSecondary}>We'll text you a code to log in.</AppText>
@@ -116,10 +125,9 @@ export function PhoneAuthScreen({ navigation }: Props) {
             </AppText>
           )}
 
-          {/* Moved here from the intro screen, which no longer comes first.
-              Verifying the code creates the auth user, so the agreement has to
-              be on screen before the code is sent — and this is the one screen
-              everybody passes through. */}
+          {/* Lives here rather than on Intro, where it started: verifying the
+              code is what creates the auth user, so the agreement belongs
+              beside the button that sends it. */}
           <AppText variant="footnote" style={styles.legal}>
             By continuing you agree to our Terms of Service and Privacy Policy.
           </AppText>
@@ -132,6 +140,11 @@ export function PhoneAuthScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   inner: { flex: 1, paddingHorizontal: SPACING.xl },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingTop: SPACING.md,
+  },
+  back: { width: 56 },
   content: { flex: 1, justifyContent: 'center', gap: SPACING.md },
   input: {
     borderWidth: 1.5,

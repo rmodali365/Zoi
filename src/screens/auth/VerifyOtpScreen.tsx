@@ -7,11 +7,13 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
+import { StepDots } from '@/components/ui/StepDots';
 import { sendOtp, verifyOtp } from '@/lib/auth';
 import { haptics } from '@/lib/haptics';
 import { describeError } from '@/lib/errors';
 import { useBanner } from '@/contexts/BannerContext';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
+import { ONBOARDING_STEPS } from './steps';
 import { useResendCooldown } from './useResendCooldown';
 
 type Props = {
@@ -54,16 +56,16 @@ export function VerifyOtpScreen({ navigation, route }: Props) {
     }
 
     if (hasProfile === false) {
-      // No profile row: this is a brand-new registration, and THIS is the point
-      // it becomes knowable. Everything before it is identical for both kinds of
+      // No profile row: a brand-new registration, and THIS is the point it
+      // becomes knowable. Everything before it is identical for both kinds of
       // user, on purpose — a pre-send check of whether a number is registered
       // would be the phone oracle #92 item 4 closed.
       //
-      // So the pitch starts here, as registration's first screen, rather than in
-      // front of phone entry where every returning user saw it too. No success
-      // haptic: the "you're in" buzz belongs to profile creation, and firing
-      // both would make signup buzz twice for one event.
-      navigation.navigate('Intro', { phone });
+      // Straight to the profile form: the pitch was shown to them on Intro
+      // before any of this, like everyone else. No success haptic — the "you're
+      // in" buzz belongs to profile creation, and firing both would make signup
+      // buzz twice for one event.
+      navigation.navigate('SetupProfile', { phone });
       return;
     }
     // Returning user — RootNavigator's onAuthStateChange will switch to App
@@ -115,6 +117,7 @@ export function VerifyOtpScreen({ navigation, route }: Props) {
           <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={8}>
             <AppText variant="body" color={COLORS.textSecondary} style={styles.back}>← Back</AppText>
           </TouchableOpacity>
+          <StepDots step={ONBOARDING_STEPS.otp} total={ONBOARDING_STEPS.total} />
           <View style={styles.back} />
         </View>
 

@@ -129,7 +129,7 @@ src/
   types/index.ts            # all shared types + navigation param lists
   navigation/
     index.tsx               # RootNavigator: session+profile -> App, else Auth; deep-link config
-    AuthNavigator.tsx       # PhoneAuth -> VerifyOtp, then (new users only) Intro ->
+    AuthNavigator.tsx       # Intro -> PhoneAuth -> VerifyOtp, then (new users only)
                             #   SetupProfile -> FindFriends -> NotificationPermission
     AppNavigator.tsx        # bottom tabs (Ionicons): Feed / Experiences / Log / Profile
     FeedNavigator.tsx       # FeedHome, FindPeople (modal), Search, UserProfile, FollowList, TripDetail
@@ -137,9 +137,9 @@ src/
     LogNavigator.tsx        # LogHome, AddExperience, RankExperience, StartTrip
     ProfileNavigator.tsx    # ProfileHome, TripDetail, UserProfile, FollowList, EditProfile (modal)
   screens/
-    auth/                   # PhoneAuth, VerifyOtp, then Intro (typewriter pitch),
+    auth/                   # Intro (typewriter pitch), PhoneAuth, VerifyOtp,
                             #   SetupProfile, FindFriends, NotificationPermission;
-                            #   steps.ts = StepDots numbers for the registration half
+                            #   steps.ts = StepDots numbers (Intro is unnumbered)
     feed/FeedScreen.tsx     # followed users' experiences; pull-to-refresh, save, Find friends,
                             #   activity bell (unread dot)
     feed/FindPeopleScreen.tsx  # search users by name/@handle, follow/unfollow, contacts matching + invite
@@ -182,21 +182,22 @@ cloudflare/
 Phone OTP via Supabase. `VerifyOtpScreen` keys off the **auth user** (1:1 with phone):
 existing profile row → straight into app; no profile row → the rest of onboarding.
 
-**The stack has two halves, and the split is at OTP verification:**
+**The stack splits at OTP verification, and `Intro` sits in front of the split:**
 
 ```
-            everyone                      new users only  (StepDots 1..4)
-   ┌──────────────────────────┐   ┌──────────────────────────────────────────────┐
-   PhoneAuth  →  VerifyOtp  →  ·  Intro [1] → SetupProfile [2] → FindFriends [3]
-                               │                      → NotificationPermission [4] → Feed
-                               └→ (profile exists) RootNavigator swaps to App
+              everyone                              new users only
+   ┌───────────────────────────────┐   ┌──────────────────────────────────────┐
+   Intro → PhoneAuth [1] → VerifyOtp [2] ·  SetupProfile [3] → FindFriends [4]
+                                        │        → NotificationPermission [5] → Feed
+                                        └→ (profile exists) RootNavigator swaps to App
 ```
 
-`PhoneAuth` is the first route for **everyone**, new or returning, and carries no step
-dots: until the OTP comes back there is no way to know whether a registration is
-happening, so a progress bar there told a returning user two taps from the Feed that they
-were on step 1 of 5. Numbers for the four registration screens live in
-`src/screens/auth/steps.ts`.
+`Intro` is **unconditional**: everyone who reaches the Auth stack has no session, and
+everyone who does gets the pitch before being asked for anything. It is not part of the
+new-vs-returning branch, and it has no "seen" flag — someone who signs out and back in
+sees it again, by design. It carries no step dot either: it's the pitch, not a form, and
+"step 0 of 5" before anything has been asked makes the flow look longer than it is.
+Numbers for the other five live in `src/screens/auth/steps.ts`.
 
 **Do not add a pre-OTP "is this number registered?" check** to pick the branch earlier.
 That is exactly the phone-number oracle #92 item 4 closed (see *Conventions* on
@@ -226,14 +227,15 @@ alphanumerics only) are deliberately separate: one impact per character coalesce
 audible buzz on the Taptic Engine. Reduced motion or an active screen reader render the
 blurb at once with no ticks.
 
-**Its position in the stack is the whole trick.** It first shipped in front of `PhoneAuth`,
-which meant every returning user opening the app got the pitch, and it needed a persisted
-"seen" flag to stop replaying (#114 review — the flag was in AsyncStorage, a dependency
-nothing else uses, so the native module was missing from older builds and the swallowed
-rejection meant it never persisted). Sitting after OTP instead, it needs no persistence at
-all: *having no profile row* is already a once-per-account condition, so the gate is the
-same `hasProfile` the router uses. The only way to see it twice is to abandon a
-registration and start another — which is still a registration.
+**It has no persistence, and that is deliberate** (#114 review, twice over). It first
+shipped with an AsyncStorage "seen" flag so the reveal played only once; that silently
+never persisted — AsyncStorage is a dependency nothing else uses, so the native module is
+absent from older builds and both the read and the write swallowed the rejection. The flag
+was then rebuilt on SecureStore, and then dropped entirely along with a trial of gating the
+screen on `hasProfile` behind the OTP. The settled answer is the simplest one: the gate is
+session state alone. Showing the pitch costs one tap to pass, and it is the only
+explanation of what ranking is that the app has anywhere, so there is nothing to protect a
+signed-out user from.
 
 Onboarding reports failures the way the rest of the app does — inline field errors plus
 `Banner` via `useBanner`, with `describeError`/`readFailureMessage` from `lib/errors.ts`.

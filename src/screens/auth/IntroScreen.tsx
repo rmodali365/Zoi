@@ -4,18 +4,14 @@ import {
   Animated, Easing, AccessibilityInfo,
 } from 'react-native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RouteProp } from '@react-navigation/native';
 import { AuthStackParamList } from '@/types';
 import { AppText } from '@/components/ui/AppText';
 import { ZoiMark } from '@/components/ui/ZoiMark';
-import { StepDots } from '@/components/ui/StepDots';
 import { haptics } from '@/lib/haptics';
 import { COLORS, SPACING, RADIUS } from '@/constants/theme';
-import { ONBOARDING_STEPS } from './steps';
 
 type Props = {
   navigation: NativeStackNavigationProp<AuthStackParamList, 'Intro'>;
-  route: RouteProp<AuthStackParamList, 'Intro'>;
 };
 
 // The pitch, typed out (#109). This absorbed the old WelcomeScreen rather than
@@ -23,13 +19,16 @@ type Props = {
 // less than one does. The mark, wordmark and tagline are static; only the blurb
 // types.
 //
-// WHERE IT SITS: the first screen of registration, immediately after a verified
-// OTP comes back with no profile row — NOT in front of phone entry, which is
-// where it started and which showed the pitch to every returning user opening
-// the app. That placement also needed a persisted "seen" flag to stop it
-// replaying; this one needs nothing, because lacking a profile row is already a
-// once-per-account condition. The only way to see it twice is to abandon a
-// registration part-way and start another, which is still a registration.
+// WHERE IT SITS: first, before phone entry, for anyone who reaches the Auth
+// stack — which means anyone with no session. It is deliberately NOT part of
+// the new-vs-returning branch: that is decided after the OTP and governs only
+// what follows it. This screen introduces the product, and the product is worth
+// introducing to anyone signed out, however they got there.
+//
+// So there is no "seen" flag and no persistence — the gate is session state and
+// nothing else. Someone who signs out and back in gets the pitch again, by
+// design: it costs one tap to pass, and it carries the only explanation of what
+// ranking is that the app has anywhere.
 //
 // Copy is the product's actual differentiator — one ranked list, no stars, trips
 // as shareable itineraries — because nothing else in the app ever explains it.
@@ -52,8 +51,7 @@ function isTickable(ch: string): boolean {
   return /[A-Za-z0-9]/.test(ch);
 }
 
-export function IntroScreen({ navigation, route }: Props) {
-  const { phone } = route.params;
+export function IntroScreen({ navigation }: Props) {
   // How many characters are visible.
   const [revealed, setRevealed] = useState(0);
   // null = still deciding (the accessibility reads are async). true = show the
@@ -129,10 +127,6 @@ export function IntroScreen({ navigation, route }: Props) {
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <StepDots step={ONBOARDING_STEPS.intro} total={ONBOARDING_STEPS.total} />
-      </View>
-
       <View style={styles.content}>
         <View style={styles.hero}>
           {/* Same mark + wordmark pairing as the splash, at the size WelcomeScreen
@@ -175,7 +169,7 @@ export function IntroScreen({ navigation, route }: Props) {
         <Animated.View style={[styles.actions, { opacity: ctaFade }]} pointerEvents={done ? 'auto' : 'none'}>
           <TouchableOpacity
             style={styles.primaryButton}
-            onPress={() => { haptics.lightTap(); navigation.navigate('SetupProfile', { phone }); }}
+            onPress={() => { haptics.lightTap(); navigation.navigate('PhoneAuth'); }}
             activeOpacity={0.8}
             accessibilityRole="button"
           >
@@ -203,7 +197,6 @@ export function IntroScreen({ navigation, route }: Props) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
-  header: { alignItems: 'center', paddingTop: SPACING.md },
   content: {
     flex: 1,
     paddingHorizontal: SPACING.xl,
